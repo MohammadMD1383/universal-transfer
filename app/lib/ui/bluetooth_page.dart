@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
+import 'nearby.dart';
 import 'scan_page.dart';
 import 'shell.dart';
 
@@ -57,21 +58,25 @@ class _BluetoothPageState extends State<BluetoothPage> {
                   alignment: AlignmentDirectional.centerStart,
                   child: FilledButton.tonal(onPressed: () => m.useBluetooth(true), child: const Text('Try again')),
                 ),
-              ] else if (found.isEmpty)
-                const LinearProgressIndicator()
-              else
-                TileGroup([
-                  for (final f in found)
-                    WayTile(
-                      icon: osIcon(f.os),
-                      title: f.name,
-                      note: f.ble!.rssi > -60 ? 'Very close' : f.ble!.rssi > -80 ? 'Nearby' : 'Further away',
-                      onTap: () {
+              ] else
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: Nearby(
+                      m: m,
+                      devices: found,
+                      looking: ('Looking for the other device', 'Keep the two within a few steps of each other.'),
+                      note: (f) {
+                        final far = f.ble!.rssi > -60 ? 'Very close' : f.ble!.rssi > -80 ? 'Nearby' : 'Further away';
+                        return (far, far);
+                      },
+                      onTap: (f, _) {
                         _leave();
                         widget.sending ? m.sendTo(f) : m.fetchFrom(f);
                       },
                     ),
-                ]),
+                  ),
+                ),
             ]);
           },
         ),

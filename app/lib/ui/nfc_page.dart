@@ -6,7 +6,9 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import '../platform.dart';
+import 'motion.dart';
 import 'scan_page.dart';
+import 'scenes.dart';
 import 'shell.dart';
 
 class NfcPage extends StatefulWidget {
@@ -70,10 +72,10 @@ class _NfcPageState extends State<NfcPage> {
               ? 'Keep them together until it finishes. If they come apart, hold them together again and it continues. ${widget.sending ? 'About ${(widget.m.trayBytes / 12000).ceil()} s.' : ''}'
               : 'One short tap connects them. Wi-Fi then carries the data, and a temporary network is created if they share none.'),
           const SizedBox(height: 24),
-          Icon(Icons.contactless_outlined, size: 96, color: Theme.of(context).colorScheme.primary),
+          Moving(height: 170, still: 1.5, paint: (c, s, t, l) => touchScene(c, s, t, l, fill: Theme.of(context).colorScheme.surface)),
           const SizedBox(height: 24),
           if (_error != null) ...[
-            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            Reveal(key: ValueKey(_error), child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: TextButton(onPressed: _start, child: const Text('Try again')),

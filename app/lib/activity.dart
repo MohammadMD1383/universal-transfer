@@ -13,6 +13,9 @@ class Activity extends ChangeNotifier {
   }
 
   String peer, via;
+
+  /// The other device's system, once it is known.
+  String os = '';
   bool sending;
   TransferState state = TransferState.connecting;
   String status = 'Connecting';
@@ -44,9 +47,16 @@ class Activity extends ChangeNotifier {
   (String, String?)? to;
   final CancelToken cancel = CancelToken();
   final DateTime started;
+
+  /// When it ended, if that was while the app was open.
+  DateTime? ended;
   bool get active => state.index < TransferState.done.index;
   bool get unfinished => state == TransferState.failed || state == TransferState.stopped;
   DateTime _last = DateTime(0);
+
+  /// Milliseconds between two reports of progress. More where drawing takes
+  /// the processor away from the transfer itself.
+  static int beat = 80;
 
   void count(int n, int size) {
     items = n;
@@ -54,6 +64,7 @@ class Activity extends ChangeNotifier {
   }
 
   void set(TransferState s, String text) {
+    if (active && s.index >= TransferState.done.index) ended = DateTime.now();
     state = s;
     status = text;
     notifyListeners();
@@ -63,7 +74,7 @@ class Activity extends ChangeNotifier {
     progress = x;
     if (state != TransferState.running) return set(TransferState.running, sending ? 'Sending' : 'Receiving');
     final now = DateTime.now();
-    if (now.difference(_last).inMilliseconds < 80 && x.done < x.total) return;
+    if (now.difference(_last).inMilliseconds < beat && x.done < x.total) return;
     _last = now;
     notifyListeners();
   }
@@ -87,7 +98,9 @@ class History {
               for (final r in (j['got'] as List).cast<Map<String, dynamic>>())
                 ReceivedItem(ItemKind.values.byName(r['k'] as String), r['n'] as String, r['s'] as int, path: r['p'] as String?),
             ]
-            ..set(TransferState.values.byName(j['state'] as String), j['status'] as String),
+            ..os = j['os'] as String? ?? ''
+            ..set(TransferState.values.byName(j['state'] as String), j['status'] as String)
+            ..ended = null,
       ];
     } catch (_) {
       return [];
@@ -101,6 +114,7 @@ class History {
           for (final a in l.where((a) => !a.active).take(_max))
             {
               'peer': a.peer,
+              'os': a.os,
               'sending': a.sending,
               'via': a.via,
               'at': a.started.millisecondsSinceEpoch,

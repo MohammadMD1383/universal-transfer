@@ -28,11 +28,17 @@ An iPhone on the cable is reached through the system's own service on computers
 (`usbmux.dart`) and by speaking its protocol directly from an Android phone
 (`usbmux_host.dart`). Android phones use Android's accessory protocol.
 
+The look lives in four files under `app/lib/ui/`. `look.dart` has the colours: blue is what
+leaves this device, amber is what comes to it. `motion.dart` has the shared movements,
+`scenes.dart` the moving pictures, and `lane.dart` the way between two devices with the real
+progress on it. Every one of them stands still when the system or Settings asks for fewer
+animations (`calm(context)`), and `Pace` slows them down while a transfer needs the processor.
+
 ## Set up
 
 1. Flutter 3.50.4 (Dart 3.14).
 2. For Linux: `apt install ninja-build clang cmake libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libavahi-client-dev`.
-   To run: `libusb-1.0-0` for the cable, `network-manager` for hotspots, `bluez` for Bluetooth, `pulseaudio-utils` for sound,
+   To run: `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good` for sound, `libusb-1.0-0` for the cable, `network-manager` for hotspots, `bluez` for Bluetooth, `pulseaudio-utils` for sound,
    `xdg-desktop-portal` with a desktop backend for choosing files.
    `install.sh` in the built folder adds the app to the menu and to "Open with".
 3. For Android: JDK 17 or later, Android SDK 36, build-tools 36.0.0, NDK 28.2.13676358, CMake 3.22.1.
@@ -59,6 +65,8 @@ This makes one APK per processor: `arm64-v8a` for nearly every phone since 2017,
 The APKs are signed with a debug key. Replace it in `app/android/app/build.gradle.kts` before publishing.
 
 ## Test
+
+`app/test/motion_test.dart` checks that animations end, never cover each other and can be switched off.
 
 ```
 tools/test_all.sh                        # everything, about 5 minutes

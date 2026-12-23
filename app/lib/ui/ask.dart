@@ -7,7 +7,11 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import '../platform.dart';
+import 'look.dart';
+import 'motion.dart';
 import 'qr.dart';
+import 'scan_page.dart' show goToActivity;
+import 'scenes.dart';
 import 'shell.dart';
 
 /// Puts the questions of [AppModel] on the screen.
@@ -30,10 +34,14 @@ class DialogAsker implements Asker {
   }
 
   @override
-  Future<bool> accept(Future<Offer> offer, SecureSession s, {required bool showCode}) {
+  Future<bool> accept(Future<Offer> offer, SecureSession s, {required bool showCode}) async {
     var gone = false;
     s.ended.then((_) => gone = true);
-    return _inTurn((c) => _AcceptDialog(m, offer, s, showCode), gone: () => gone);
+    final yes = await _inTurn((c) => _AcceptDialog(m, offer, s, showCode), gone: () => gone);
+    // Whoever says yes wants to see it come in, unless they were busy
+    // choosing something to send.
+    if (yes && m.tray.isEmpty) goToActivity(m);
+    return yes;
   }
 
   @override
@@ -56,7 +64,7 @@ class DialogAsker implements Asker {
       ));
 
   Future<bool> _ask(WidgetBuilder b) async =>
-      await showDialog<bool>(context: nav.currentContext!, barrierDismissible: false, builder: b) ?? false;
+      await showDialog<bool>(context: nav.currentContext!, barrierDismissible: false, builder: (c) => Reveal(pop: true, child: Builder(builder: b))) ?? false;
 }
 
 /// Answers a touch from the other phone for as long as a question is open.
@@ -143,20 +151,25 @@ class _AcceptDialogState extends State<_AcceptDialog> with _Touchable {
     final name = s.peer.name, items = o?.items;
     return AlertDialog(
       scrollable: true,
+      icon: _From(s.peer.os),
       title: Text(items == null ? '$name wants to send something' : '$name wants to send ${describe(items)}'),
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      content: SizedBox(width: 380, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (final i in (items ?? const <ItemInfo>[]).where((i) => !i.name.contains('/')).take(5))
           Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text(i.kind.isInline ? kindLabel(i.kind) : '${i.name}${i.size > 0 ? '  ${formatBytes(i.size)}' : ''}',
-                maxLines: 1, overflow: TextOverflow.ellipsis),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: [
+              Icon(kindIcon(i.kind), size: 20, color: Look.of(context).intoText),
+              const SizedBox(width: 12),
+              Expanded(child: Text(i.kind.isInline ? kindLabel(i.kind) : i.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              if (i.size > 0 && !i.kind.isInline) Text(formatBytes(i.size), style: Theme.of(context).textTheme.bodySmall),
+            ]),
           ),
         if (widget.showCode) ...[
           const SizedBox(height: 16),
           if (proven)
-            const Text('Confirmed by touch.')
+            const Reveal(pop: true, child: Text('Confirmed by touch.', textAlign: TextAlign.center))
           else ...[
-            CodeText(s.code),
+            Center(child: CodeText(s.code)),
             const SizedBox(height: 8),
             if (_qr)
               Center(
@@ -169,14 +182,15 @@ class _AcceptDialogState extends State<_AcceptDialog> with _Touchable {
                 ),
               )
             else
-              TextButton(onPressed: () => setState(() => _qr = true), child: const Text('Show it as a QR code')),
+              Center(child: TextButton(onPressed: () => setState(() => _qr = true), child: const Text('Show it as a QR code'))),
             const SizedBox(height: 8),
             Text(agreed
                 ? 'Now confirm on $name.'
-                : 'Accept only if $name shows the same code, or says that it matches after ${m.caps.nfcCard ? 'scanning or a touch' : 'scanning'}.'),
+                : 'Accept only if $name shows the same code, or says that it matches after ${m.caps.nfcCard ? 'scanning or a touch' : 'scanning'}.',
+                textAlign: TextAlign.center),
           ],
         ],
-      ]),
+      ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Decline')),
         FilledButton(
@@ -186,6 +200,23 @@ class _AcceptDialogState extends State<_AcceptDialog> with _Touchable {
       ],
     );
   }
+}
+
+/// The other device, calling.
+class _From extends StatelessWidget {
+  const _From(this.os);
+  final String os;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 76,
+        width: 160,
+        child: Moving(until: 6, still: 1.6, paint: (c, s, t, l) {
+          final at = s.center(Offset.zero);
+          rings(c, at, t, l.into, from: 28, to: 60, gap: .8, count: 2, strength: 1 - ((t - 4.6) / 1.4).clamp(0, 1));
+          c.drawCircle(at, 28, Paint()..color = l.into);
+          glyph(c, osIcon(os), at, 28, l.onInto);
+        }),
+      );
 }
 
 /// Asked before the first transfer to a device. The person compares four
@@ -270,7 +301,7 @@ class _SameDialogState extends State<_SameDialog> with _Touchable {
             if (m.caps.nfcRead && !_tapping)
               TextButton.icon(onPressed: _tap, icon: const Icon(Icons.contactless_outlined), label: const Text('Touch it')),
           ]),
-          if (_note != null) Text(_note!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          if (_note != null) Reveal(key: ValueKey(_note), child: Text(_note!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
           const SizedBox(height: 8),
           const Text('You only need to check this once per device.'),
         ]),

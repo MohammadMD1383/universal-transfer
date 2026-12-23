@@ -6,6 +6,7 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import 'activity_page.dart';
+import 'motion.dart';
 import 'qr.dart';
 
 /// One QR code for everyone: a device with the app connects directly, any
@@ -140,7 +141,7 @@ class _CodePageState extends State<CodePage> {
                 _step('2. Then scan this. With the app, start here', _qr!, _address),
               ])
             else ...[
-              SquareFit(max: 380, reserve: 330, child: QrGrid([_qr!], label: 'Pairing code')),
+              SquareFit(max: 380, reserve: 330, child: Reveal(key: ObjectKey(_qr), child: QrGrid([_qr!], label: 'Pairing code'))),
               const SizedBox(height: 16),
               Text('No camera? Open $_address and type ${_web!.pin}', textAlign: TextAlign.center),
             ],
@@ -160,15 +161,15 @@ class _CodePageState extends State<CodePage> {
                 ),
               ),
             ),
-          if (_note != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_note!, textAlign: TextAlign.center)),
+          if (_note != null) Padding(padding: const EdgeInsets.only(top: 12), child: SwapText(_note!, align: TextAlign.center)),
           for (final r in _back)
-            Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: Card(
+            Reveal(key: ObjectKey(r), child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: Card(
               margin: const EdgeInsets.only(top: 12),
-              child: Padding(padding: const EdgeInsets.fromLTRB(16, 4, 8, 12), child: ReceivedView(m, r))))),
+              child: Padding(padding: const EdgeInsets.fromLTRB(16, 4, 8, 12), child: ReceivedView(m, r)))))),
           for (final a in m.activity.take((m.activity.length - _before).clamp(0, 5)))
-            Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: Padding(
+            Reveal(key: ObjectKey(a), child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: Padding(
               padding: const EdgeInsets.only(top: 12),
-              child: ListenableBuilder(listenable: a, builder: (_, _) => ActivityCard(m, a))))),
+              child: ListenableBuilder(listenable: a, builder: (_, _) => ActivityCard(m, a)))))),
         ]),
       ),
     );

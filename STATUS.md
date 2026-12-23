@@ -59,6 +59,20 @@ need the same version.
 
 - **Symbolic links** inside a folder are skipped.
 
+## How smooth it is
+
+Measured on a computer with four processor cores and no graphics chip, so every pixel is drawn
+by the processor. That is the slowest case. A 420 x 850 window, old look and new look side by side.
+
+| | Old | New |
+| --- | --- | --- |
+| Working out a frame, half are faster than | 0.2 ms | 0.3 ms |
+| Working out a frame, 95 of 100 are faster than | 0.5 ms | 1.2 ms |
+| Frames a second, changing pages and scrolling | 48 to 53 | 53 to 55 |
+| Sending 1.5 GB, average of three runs | 5.5 s | 5.6 s |
+
+A screen of 60 frames a second leaves 16.7 ms for each. Real phones have not been measured.
+
 ## Speeds to expect
 
 | Way | Roughly | Basis |

@@ -33,6 +33,7 @@ for (const way of ['scanned', 'typed']) {
   await p.waitForSelector('text=سلام دنیا')
   const t = await p.innerText('main')
   check(way + ': texts readable, passwords hidden', t.includes('سلام دنیا ✓ text') && t.includes('https://example.com/x?a=1&b=<2>') && !t.includes('hunter2') && !t.includes('p<a>ss'))
+  if (shots) await p.waitForTimeout(800) // until the page has settled
   if (shots) await p.screenshot({ path: `${shots}/browser-${way}.png`, fullPage: true })
   await p.locator('button', { hasText: 'Show' }).first().click()
   check(way + ': password shown when asked for', (await p.innerText('main')).includes('p<a>ss "w\\rd"'))

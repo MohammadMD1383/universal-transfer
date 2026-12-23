@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:math';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -12,8 +14,11 @@ import 'package:transfer_core/transfer_core.dart';
 import '../model.dart';
 import '../platform.dart';
 import 'add_items.dart' show noMicrophone;
-import 'scan_page.dart';
 import 'fields.dart';
+import 'look.dart';
+import 'motion.dart';
+import 'scan_page.dart';
+import 'scenes.dart';
 import 'shell.dart';
 
 class SoundSendPage extends StatefulWidget {
@@ -24,7 +29,7 @@ class SoundSendPage extends StatefulWidget {
 }
 
 class _SoundSendPageState extends State<SoundSendPage> {
-  final _player = AudioPlayer();
+  late final _player = AudioPlayer();
   late final List<SendItem> _items = List.of(widget.m.tray);
   SoundProfile _p = SoundProfile.standard;
   bool _playing = false;
@@ -32,17 +37,39 @@ class _SoundSendPageState extends State<SoundSendPage> {
   String? _pass, _error;
   Duration? _each;
 
+  /// A Linux without the system's sound parts would end the whole app as soon
+  /// as a player is made, so that is looked at first.
+  static final bool _canPlay = !Platform.isLinux || _gstreamer();
+  static bool _gstreamer() {
+    try {
+      final g = ffi.DynamicLibrary.open('libgstreamer-1.0.so.0');
+      g.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Void>)>(
+          'gst_init_check')(ffi.nullptr, ffi.nullptr, ffi.nullptr);
+      final find = g.lookupFunction<ffi.Pointer<ffi.Void> Function(ffi.Pointer<ffi.Uint8>), ffi.Pointer<ffi.Void> Function(ffi.Pointer<ffi.Uint8>)>(
+          'gst_element_factory_find');
+      final name = 'playbin'.toNativeUtf8();
+      final found = find(name.cast()) != ffi.nullptr;
+      malloc.free(name);
+      return found;
+    } catch (_) {
+      return false;
+    }
+  }
+
   bool get _needsPass => _items.any((i) => i.kind.isSecret) && _pass == null;
 
   @override
   void dispose() {
     _playing = false;
     screenOn(false);
-    _player.dispose();
+    if (_canPlay) _player.dispose();
     super.dispose();
   }
 
   Future<void> _play() async {
+    if (!_canPlay) {
+      return setState(() => _error = 'this Linux has no GStreamer base plugins. Install gstreamer1.0-plugins-base and gstreamer1.0-plugins-good.');
+    }
     if (_needsPass) {
       final p = await askText(context, title: 'Passphrase', label: 'The other device will ask for it', action: 'Lock');
       if (p == null || p.isEmpty) return;
@@ -94,7 +121,9 @@ class _SoundSendPageState extends State<SoundSendPage> {
               ? 'Turn the volume up and keep the devices close. ${_each == null ? '' : 'Each round takes ${max(1, _each!.inSeconds)} s. '}'
                   '${_round > 0 ? 'Round ${_round + 1}, filling gaps. ' : ''}Stop when the other device has it.'
               : 'Open Receive, then Listen for sound on the other device, then press Play.'),
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
+          SoundWave(playing: _playing),
+          const SizedBox(height: 24),
           SegmentedButton<SoundProfile>(
             segments: [for (final p in SoundProfile.all) ButtonSegment(value: p, label: Text(p.name))],
             selected: {_p},
@@ -111,7 +140,11 @@ class _SoundSendPageState extends State<SoundSendPage> {
             alignment: Alignment.centerLeft,
             child: FilledButton.icon(
               onPressed: _playing ? _halt : _play,
-              icon: Icon(_playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
+              icon: AnimatedSwitcher(
+                duration: calm(context) ? Duration.zero : quick,
+                transitionBuilder: (w, a) => ScaleTransition(scale: a, child: w),
+                child: Icon(_playing ? Icons.stop_rounded : Icons.play_arrow_rounded, key: ValueKey(_playing)),
+              ),
               label: Text(_playing ? 'Stop' : 'Play'),
             ),
           ),
@@ -212,12 +245,10 @@ class _SoundListenPageState extends State<SoundListenPage> {
           Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))
         else ...[
           Text(best.heard > 0 ? '${(best.progress * 100).floor()}% heard' : 'Press Play on the other device and keep it close.'),
-          const SizedBox(height: 16),
-          LinearProgressIndicator(value: best.progress, minHeight: 6, borderRadius: BorderRadius.circular(3)),
-          const SizedBox(height: 24),
-          const Text('Microphone level'),
-          const SizedBox(height: 8),
-          LinearProgressIndicator(value: level, minHeight: 6, borderRadius: BorderRadius.circular(3)),
+          const SizedBox(height: 32),
+          Semantics(label: 'Microphone level', value: '${(level * 100).round()}%', child: HeardWave(level)),
+          const SizedBox(height: 32),
+          Fold(open: best.heard > 0, child: SmoothBar(best.progress, color: Look.of(context).into)),
         ],
       ]),
     );

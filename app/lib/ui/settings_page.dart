@@ -44,7 +44,7 @@ class SettingsPage extends StatelessWidget {
                   ? 'Downloads, in the Universal Transfer folder'
                   : 'Files app, On My iPhone, Universal Transfer'),
             ),
-        ]),
+        ], indent: 16),
         const SectionTitle('Safety'),
         TileGroup([
           ListTile(
@@ -69,7 +69,7 @@ class SettingsPage extends StatelessWidget {
             value: m.autoAccept,
             onChanged: (v) => m.update(auto: v),
           ),
-        ]),
+        ], indent: 16),
         const SectionTitle('Finding devices'),
         TileGroup([
           SwitchListTile(
@@ -84,7 +84,26 @@ class SettingsPage extends StatelessWidget {
             value: m.bluetoothRunning,
             onChanged: m.useBluetooth,
           ),
-        ]),
+        ], indent: 16),
+        const SectionTitle('Look'),
+        TileGroup([
+          ListTile(
+            title: const Text('Colors'),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(spacing: 8, runSpacing: 4, children: [
+                for (final (s, t) in [(Shade.system, 'Same as the system'), (Shade.light, 'Light'), (Shade.dark, 'Dark')])
+                  ChoiceChip(label: Text(t), selected: m.looks.value.$1 == s, onSelected: (_) => m.update(shade: s)),
+              ]),
+            ),
+          ),
+          SwitchListTile(
+            title: const Text('Fewer animations'),
+            subtitle: const Text('Also on when the system asks for it.'),
+            value: m.looks.value.$2,
+            onChanged: (v) => m.update(still: v),
+          ),
+        ], indent: 16),
         const SectionTitle('Privacy'),
         TileGroup([
           SwitchListTile(
@@ -93,7 +112,7 @@ class SettingsPage extends StatelessWidget {
             value: m.keepHistory,
             onChanged: (v) => m.update(history: v),
           ),
-        ]),
+        ], indent: 16),
         const SectionTitle('Known devices'),
         if (m.me.trusted.isEmpty)
           Text('Devices you have confirmed are listed here.',
@@ -106,6 +125,6 @@ class SettingsPage extends StatelessWidget {
                 subtitle: Text('Key ${id.substring(0, 8)}'),
                 trailing: TextButton(onPressed: () => m.forget(id), child: const Text('Forget')),
               ),
-          ]),
+          ], indent: 16),
       ]);
 }

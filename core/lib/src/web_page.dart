@@ -2,25 +2,35 @@ import 'dart:convert';
 
 const _esc = HtmlEscape();
 
+/// The same colours and movement as the app: blue leaves, amber arrives.
 const _style = '''
-:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--ink:#14181f;--dim:#5d6675;--line:#dfe3ea;--go:#0b63ce;--on:#fff}
-@media(prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#191e25;--ink:#eef1f5;--dim:#9aa5b5;--line:#2b323c;--go:#6aaeff;--on:#08131f}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-main{max-width:640px;margin:0 auto;padding:24px 16px 64px}h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:32px 0 8px}
-p{margin:0 0 16px;color:var(--dim)}.c{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 10px}
+:root{color-scheme:light dark;--bg:#edf3f5;--card:#fff;--ink:#10212a;--dim:#475b66;--line:#d5e0e5;--go:#00587a;--on:#fff;--in:#f5ab23}
+@media(prefers-color-scheme:dark){:root{--bg:#0b161b;--card:#14232a;--ink:#e4edf1;--dim:#a3b7c1;--line:#30464f;--go:#7fd0f7;--on:#00344a;--in:#ffc25c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:28px 16px 64px}h1{font-size:28px;line-height:1.2;letter-spacing:-.02em;margin:0 0 6px;overflow-wrap:anywhere}h2{font-size:18px;margin:32px 0 10px}
+p{margin:0 0 18px;color:var(--dim)}.c{background:var(--card);border-radius:20px;padding:16px 18px;margin:0 0 12px}
 .r{display:flex;gap:12px;align-items:center;justify-content:space-between}.n{overflow-wrap:anywhere;min-width:0}.s{color:var(--dim);font-size:14px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0 0 12px;unicode-bidi:plaintext;max-height:50vh;overflow:auto}
-button,.b{appearance:none;border:0;border-radius:9px;background:var(--go);color:var(--on);font:600 16px system-ui;padding:11px 16px;min-height:44px;text-decoration:none;display:inline-block;cursor:pointer;flex:none}
-button.q{background:transparent;color:var(--go);border:1px solid var(--line)}
-input,textarea{width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:11px}
+button,.b{appearance:none;border:0;border-radius:22px;background:var(--go);color:var(--on);font:600 16px Rubik,system-ui,sans-serif;padding:11px 20px;min-height:44px;text-decoration:none;display:inline-block;cursor:pointer;flex:none}
+button.q{background:transparent;color:var(--go);box-shadow:inset 0 0 0 1px var(--line)}
+input,textarea{width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
 input:focus-visible,textarea:focus-visible,button:focus-visible,.b:focus-visible{outline:3px solid var(--go);outline-offset:2px}
-.a{display:flex;gap:8px;flex-wrap:wrap}progress{width:100%}
+.a{display:flex;gap:8px;flex-wrap:wrap}progress{appearance:none;display:block;width:100%;height:8px;border:0;border-radius:4px;overflow:hidden;background:var(--line)}
+progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress-value{background:var(--go);border-radius:4px}progress::-moz-progress-bar{background:var(--go);border-radius:4px}
+.w{height:26px;width:132px;margin:0 0 18px;background:radial-gradient(circle,var(--line) 2px,transparent 2.5px) 0 50%/12px 12px repeat-x}
+.w i{display:block;width:26px;height:26px;border-radius:9px;background:var(--in)}
+@media(prefers-reduced-motion:no-preference){button,.b{transition:transform .18s cubic-bezier(.2,1.6,.4,1)}button:active,.b:active{transform:scale(.95)}
+progress::-webkit-progress-value{transition:width .2s linear}
+.c,main>.b{animation:up .4s cubic-bezier(.05,.7,.1,1) backwards}.c:nth-of-type(3){animation-delay:.05s}.c:nth-of-type(4){animation-delay:.1s}.c:nth-of-type(n+5){animation-delay:.15s}
+@keyframes up{from{opacity:0;transform:translateY(16px)}}
+.w i{animation:go 2.6s cubic-bezier(.6,0,.2,1) 3 forwards}@keyframes go{from{transform:none}60%,to{transform:translateX(106px)}}}
+@media(prefers-reduced-motion:reduce){.w i{margin-left:106px}}
 ''';
 
 String _shell(String title, String body, [String js = '']) =>
     '<!doctype html><html lang="en"><meta charset="utf-8">'
     '<meta name="viewport" content="width=device-width,initial-scale=1">'
-    '<title>${_esc.convert(title)}</title><style>$_style</style><main>$body</main>'
+    '<title>${_esc.convert(title)}</title><style>$_style</style><main><div class="w" aria-hidden="true"><i></i></div>$body</main>'
     '${js.isEmpty ? '' : '<script>$js</script>'}</html>';
 
 String pinPage(String device, [String? error]) => _shell(

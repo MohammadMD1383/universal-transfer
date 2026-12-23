@@ -5,9 +5,12 @@ import 'package:transfer_core/transfer_core.dart';
 import '../model.dart';
 import 'activity_page.dart';
 import 'arrived.dart';
+import 'look.dart';
+import 'motion.dart';
 import 'receive_page.dart';
 import 'scan_page.dart' show registerTabs;
 import 'send_page.dart';
+import 'scenes.dart';
 import 'settings_page.dart';
 
 class Shell extends StatefulWidget {
@@ -19,13 +22,18 @@ class Shell extends StatefulWidget {
 }
 
 class ShellState extends State<Shell> {
-  int _i = 0;
+  int _i = 0, _from = 0;
   bool _over = false;
-  void go(int i) => setState(() => _i = i);
+  int get tab => _i;
+  void go(int i) => setState(() {
+        _from = _i;
+        _i = i;
+      });
 
   @override
   void initState() {
     super.initState();
+    Pace.watch();
     registerTabs((i) {
       if (mounted) go(i);
     });
@@ -51,24 +59,46 @@ class ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 760;
-    final m = widget.model;
+    final m = widget.model, still = calm(context), c = Theme.of(context).colorScheme;
     final body = ListenableBuilder(
       listenable: m,
-      builder: (context, _) => switch (_i) {
-        0 => SendPage(m),
-        1 => ReceivePage(m),
-        2 => ActivityPage(m),
-        _ => SettingsPage(m),
-      },
+      builder: (context, _) => AnimatedSwitcher(
+        duration: still ? Duration.zero : const Duration(milliseconds: 300),
+        reverseDuration: still ? Duration.zero : const Duration(milliseconds: 90),
+        switchInCurve: ease,
+        // The new page comes from the side its tab is on.
+        transitionBuilder: (w, a) {
+          final side = w.key == ValueKey(_i) ? (_i > _from ? .05 : -.05) : 0.0;
+          return FadeTransition(
+            opacity: a,
+            child: SlideTransition(
+              position: a.drive(Tween(begin: wide ? Offset(0, side) : Offset(side * 2, 0), end: Offset.zero)),
+              child: w,
+            ),
+          );
+        },
+        layoutBuilder: (now, old) => Stack(fit: StackFit.expand, children: [
+          for (final w in old) IgnorePointer(child: ExcludeSemantics(child: w)),
+          ?now,
+        ]),
+        child: KeyedSubtree(
+          key: ValueKey(_i),
+          child: switch (_i) {
+            0 => SendPage(m),
+            1 => ReceivePage(m),
+            2 => ActivityPage(m),
+            _ => SettingsPage(m),
+          },
+        ),
+      ),
     );
+    Widget icon(int i, bool on) => i == 2 ? _Running(m, child: _TabIcon(i, _tabs[i].$1, on)) : _TabIcon(i, _tabs[i].$1, on);
     return DropTarget(
       onDragEntered: (_) => setState(() => _over = true),
       onDragExited: (_) => setState(() => _over = false),
       onDragDone: (d) {
-        setState(() {
-          _over = false;
-          _i = 0;
-        });
+        setState(() => _over = false);
+        go(0);
         m.addPaths(d.files.map((f) => f.path)).catchError((Object e) {
           if (context.mounted) toast(context, AppModel.readable(e));
         });
@@ -82,10 +112,17 @@ class ShellState extends State<Shell> {
                       selectedIndex: _i,
                       onDestinationSelected: go,
                       labelType: NavigationRailLabelType.all,
-                      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+                      backgroundColor: c.surfaceContainerLow,
+                      minWidth: 88,
+                      groupAlignment: -.94,
                       destinations: [
-                        for (final (icon, t) in _tabs)
-                          NavigationRailDestination(icon: Icon(icon), label: Text(t)),
+                        for (final (i, (_, t)) in _tabs.indexed)
+                          NavigationRailDestination(
+                            icon: icon(i, false),
+                            selectedIcon: icon(i, true),
+                            label: Text(t),
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                          ),
                       ],
                     ),
                     Expanded(child: body),
@@ -98,33 +135,167 @@ class ShellState extends State<Shell> {
                   selectedIndex: _i,
                   onDestinationSelected: go,
                   destinations: [
-                    for (final (icon, t) in _tabs) NavigationDestination(icon: Icon(icon), label: t),
+                    for (final (i, (_, t)) in _tabs.indexed)
+                      NavigationDestination(icon: icon(i, false), selectedIcon: icon(i, true), label: t),
                   ],
                 ),
         ),
-        if (_over)
-          IgnorePointer(
-            child: Container(
-              color: Theme.of(context).colorScheme.primary.withValues(alpha: .9),
-              alignment: Alignment.center,
-              child: Text('Drop to add',
-                  style: Theme.of(context).textTheme.headlineMedium!
-                      .copyWith(color: Theme.of(context).colorScheme.onPrimary)),
-            ),
-          ),
+        Positioned.fill(child: IgnorePointer(child: _DropHere(_over))),
       ]),
     );
   }
 }
 
+/// Moves the way its page does when it is chosen: up, down, round.
+class _TabIcon extends StatelessWidget {
+  const _TabIcon(this.tab, this.icon, this.on);
+  final int tab;
+  final IconData icon;
+  final bool on;
+  @override
+  Widget build(BuildContext context) {
+    final i = Icon(icon);
+    if (!on || calm(context)) return i;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 1, end: 0),
+      duration: const Duration(milliseconds: 420),
+      curve: const Springy(),
+      child: i,
+      builder: (_, v, child) => switch (tab) {
+        0 => Transform.translate(offset: Offset(0, 14 * v), child: child),
+        1 => Transform.translate(offset: Offset(0, -14 * v), child: child),
+        2 => Transform.rotate(angle: 3.14159 * v, child: child),
+        _ => Transform.scale(scaleX: 1 - v * 1.6, child: child),
+      },
+    );
+  }
+}
+
+/// A ring round the Activity icon while something is on its way, so that it
+/// can be followed from any page.
+class _Running extends StatelessWidget {
+  const _Running(this.m, {required this.child});
+  final AppModel m;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: m,
+        builder: (context, _) {
+          final now = m.activity.where((a) => a.active).toList();
+          return ListenableBuilder(
+            listenable: Listenable.merge(now),
+            builder: (context, _) {
+              final on = now.where((a) => a.active).toList();
+              final a = on.where((a) => a.state == TransferState.running).firstOrNull ?? on.firstOrNull;
+              final l = Look.of(context);
+              return Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+                child,
+                if (a != null)
+                  Positioned(
+                    right: -9,
+                    top: -5,
+                    child: Reveal(pop: true, child: SizedBox.square(
+                      dimension: 13,
+                      child: CircularProgressIndicator(
+                        value: a.state == TransferState.running ? a.progress?.fraction ?? 0 : calm(context) ? 0 : null,
+                        strokeWidth: 3.5,
+                        color: l.way(a.sending),
+                        backgroundColor: l.track,
+                        semanticsLabel: 'Transfer running',
+                      ),
+                    )),
+                  ),
+              ]);
+            },
+          );
+        },
+      );
+}
+
+/// Shown over everything while files are held above the window.
+class _DropHere extends StatelessWidget {
+  const _DropHere(this.on);
+  final bool on;
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context), d = calm(context) ? Duration.zero : normal;
+    return AnimatedOpacity(
+      opacity: on ? 1 : 0,
+      duration: d,
+      curve: ease,
+      child: ColoredBox(
+        color: l.out,
+        child: AnimatedScale(
+          scale: on ? 1 : 1.12,
+          duration: d,
+          curve: ease,
+          child: Center(
+            child: !on ? null : Column(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(
+                width: 160,
+                height: 130,
+                child: Moving(paint: (c, s, t, l) {
+                  final q = (t * .9) % 1, y = Curves.easeInOut.transform(q < .5 ? q * 2 : 2 - q * 2);
+                  final p = Paint()
+                    ..style = PaintingStyle.stroke
+                    ..strokeWidth = 5
+                    ..strokeCap = StrokeCap.round
+                    ..strokeJoin = StrokeJoin.round
+                    ..color = l.onOut;
+                  c.drawPath(
+                      Path()
+                        ..moveTo(20, 82)
+                        ..lineTo(20, 116)
+                        ..lineTo(140, 116)
+                        ..lineTo(140, 82),
+                      p);
+                  glyph(c, Icons.arrow_downward_rounded, Offset(80, 42 + y * 24), 64, l.into);
+                }),
+              ),
+              const SizedBox(height: 16),
+              Text('Drop to add', style: Theme.of(context).textTheme.headlineMedium!.copyWith(color: l.onOut)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The four digits both screens show, each on its own card so that they are
+/// compared one by one.
 class CodeText extends StatelessWidget {
   const CodeText(this.code, {super.key});
   final String code;
   @override
-  Widget build(BuildContext context) => Text(code,
-      semanticsLabel: code.split('').join(' '),
-      style: Theme.of(context).textTheme.displaySmall!.copyWith(
-          letterSpacing: 10, fontWeight: FontWeight.w600, fontFeatures: const [FontFeature.tabularFigures()]));
+  Widget build(BuildContext context) {
+    final t = Theme.of(context), c = t.colorScheme;
+    return Semantics(
+      label: code.split('').join(' '),
+      excludeSemantics: true,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
+          for (final (i, d) in code.split('').indexed)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Reveal(
+                index: i * 3 + 2,
+                pop: true,
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 56),
+                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: c.secondaryContainer, borderRadius: BorderRadius.circular(14)),
+                  child: Text(d, style: t.textTheme.displaySmall!.copyWith(color: c.onSecondaryContainer, height: 1.1)),
+                ),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
 }
 
 String kindLabel(ItemKind k) => switch (k) {
@@ -186,8 +357,11 @@ String _one(ItemKind k) => switch (k) {
 
 /// Page body with a readable width and one title.
 class PageBody extends StatelessWidget {
-  const PageBody({super.key, required this.title, required this.children, this.maxWidth = 680});
+  const PageBody({super.key, required this.title, this.about, required this.children, this.maxWidth = 680});
   final String title;
+
+  /// One line under the title.
+  final String? about;
   final List<Widget> children;
   final double maxWidth;
   @override
@@ -196,8 +370,13 @@ class PageBody extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: maxWidth),
           child: ListView(padding: const EdgeInsets.fromLTRB(16, 20, 16, 32), children: [
-            Semantics(header: true, child: Text(title, style: Theme.of(context).textTheme.headlineMedium)),
-            const SizedBox(height: 16),
+            Semantics(header: true, child: SwapText(title, style: Theme.of(context).textTheme.headlineMedium)),
+            if (about != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: SwapText(about!, style: Theme.of(context).textTheme.bodyLarge!.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              ),
+            const SizedBox(height: 18),
             ...children,
           ]),
         ),
@@ -210,7 +389,7 @@ class SectionTitle extends StatelessWidget {
   final Widget? trailing;
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 24, bottom: 8),
+        padding: const EdgeInsets.fromLTRB(0, 28, 0, 10),
         child: SizedBox(
           width: double.infinity,
           // With large text the button goes below instead of over the edge.
@@ -249,12 +428,13 @@ class WayTile extends StatelessWidget {
 }
 
 class TileGroup extends StatelessWidget {
-  const TileGroup(this.children, {super.key});
+  const TileGroup(this.children, {super.key, this.indent = 56});
+  final double indent;
   final List<Widget> children;
   @override
   Widget build(BuildContext context) => Card(
         child: Column(children: [
-          for (final (i, w) in children.indexed) ...[if (i > 0) const Divider(height: 1, indent: 56), w],
+          for (final (i, w) in children.indexed) ...[if (i > 0) Divider(height: 1, indent: indent), w],
         ]),
       );
 }

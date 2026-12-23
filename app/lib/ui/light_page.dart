@@ -7,6 +7,8 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import '../platform.dart';
+import 'look.dart';
+import 'motion.dart';
 import 'qr.dart';
 import 'scan_page.dart';
 import 'fields.dart';
@@ -258,7 +260,7 @@ class _DuplexViewState extends State<DuplexView> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 320),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(switch (l.stage) {
+              SwapText(switch (l.stage) {
                 DuplexStage.searching => 'Hold the two screens facing each other, a hand apart.',
                 DuplexStage.exchanging => 'Connected and encrypted. Keep both still.',
                 DuplexStage.finished => 'Finished in both directions.',
@@ -266,10 +268,10 @@ class _DuplexViewState extends State<DuplexView> {
               if (l.stage != DuplexStage.searching) ...[
                 const SizedBox(height: 12),
                 Text('Sent ${((l.peerHasAll ? 1 : l.peerProgress) * 100).floor()}%'),
-                LinearProgressIndicator(value: l.peerHasAll ? 1 : l.peerProgress),
+                SmoothBar(l.peerHasAll ? 1 : l.peerProgress),
                 const SizedBox(height: 8),
                 Text('Received ${(l.progress * 100).floor()}%'),
-                LinearProgressIndicator(value: l.progress),
+                SmoothBar(l.progress, color: Look.of(context).into),
               ],
               if (over)
                 Padding(

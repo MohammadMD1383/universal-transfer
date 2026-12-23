@@ -3,6 +3,7 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import 'activity_page.dart';
+import 'motion.dart';
 import 'shell.dart';
 
 /// Shows text, passwords and the like at once, with the button to copy them.
@@ -24,7 +25,7 @@ Future<void> showArrived(BuildContext context, AppModel m, Activity a) => showMo
                 child: Text('${a.peer} sent ${now.length == 1 && files == 0 ? describeReceived(now.first) : '${all.length} items'}',
                     style: Theme.of(c).textTheme.titleLarge),
               ),
-              for (final r in now.take(10)) ReceivedView(m, r),
+              for (final (i, r) in now.take(10).indexed) Reveal(index: i + 3, child: ReceivedView(m, r)),
               if (now.length > 10 || files > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),

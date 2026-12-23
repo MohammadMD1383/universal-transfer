@@ -5,7 +5,9 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import '../platform.dart';
+import 'motion.dart';
 import 'scan_page.dart';
+import 'scenes.dart';
 import 'shell.dart';
 
 /// Both devices open this page, one on Send and one on Receive. Which of them
@@ -62,11 +64,13 @@ class _CablePageState extends State<CablePage> {
       body: PageBody(title: widget.sending ? 'Send over the cable' : 'Receive over the cable', children: [
         Text('1. Connect the two devices with a USB cable.\n2. On the other one, open $other, then Cable.'),
         const SizedBox(height: 24),
-        Icon(Icons.cable_rounded, size: 96, color: c.primary),
-        const SizedBox(height: 24),
-        const LinearProgressIndicator(),
-        const SizedBox(height: 12),
-        Semantics(liveRegion: true, child: Text(_status.isEmpty ? 'Waiting for the other device' : _status)),
+        Moving(height: 150, still: 2, paint: (g, s, t, l) => cableScene(g, s, t, l, sending: widget.sending, fill: c.surface)),
+        const SizedBox(height: 16),
+        Semantics(
+          liveRegion: true,
+          child: SwapText(_status.isEmpty ? 'Waiting for the other device' : _status,
+              align: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),
+        ),
         const SizedBox(height: 24),
         Text(
           Platform.isIOS

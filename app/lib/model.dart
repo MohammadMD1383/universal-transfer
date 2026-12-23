@@ -16,6 +16,9 @@ import 'platform.dart';
 
 export 'activity.dart';
 
+/// Light or dark, as the system says or as chosen here.
+enum Shade { system, light, dark }
+
 /// How a new device proves that nobody sits in between.
 enum Confirm { code, qr, tap, none }
 
@@ -71,6 +74,9 @@ class AppModel extends ChangeNotifier {
   Confirm confirm = Confirm.code;
   bool autoAccept = false, visible = true, keepHistory = true;
 
+  /// How the app looks, and whether it keeps still.
+  final ValueNotifier<(Shade, bool)> looks = ValueNotifier((Shade.system, false));
+
   /// Null until the person has decided. Phones ask for permission, so it is
   /// not switched on by itself there.
   bool? bluetooth;
@@ -115,6 +121,7 @@ class AppModel extends ChangeNotifier {
     autoAccept = j['autoAccept'] as bool? ?? false;
     visible = j['visible'] as bool? ?? true;
     keepHistory = j['history'] as bool? ?? true;
+    looks.value = (Shade.values.asNameMap()[j['shade']] ?? Shade.system, j['still'] as bool? ?? false);
     // Windows and Linux ask nothing before Bluetooth is used.
     bluetooth = j['bluetooth'] as bool? ?? (Platform.isWindows || Platform.isLinux ? true : null);
     final saved = j['folder'] as String?;
@@ -190,6 +197,8 @@ class AppModel extends ChangeNotifier {
       'autoAccept': autoAccept,
       'visible': visible,
       'history': keepHistory,
+      'shade': looks.value.$1.name,
+      'still': looks.value.$2,
       'bluetooth': ?bluetooth,
       'folder': saveDir.path,
     }));
@@ -197,7 +206,8 @@ class AppModel extends ChangeNotifier {
     await tmp.rename(_settings.path);
   }
 
-  Future<void> update({String? name, Confirm? confirm, bool? auto, bool? show, bool? history, Directory? folder}) async {
+  Future<void> update({String? name, Confirm? confirm, bool? auto, bool? show, bool? history, Directory? folder, Shade? shade, bool? still}) async {
+    looks.value = (shade ?? looks.value.$1, still ?? looks.value.$2);
     if (name != null && name.trim().isNotEmpty) me.device = DeviceInfo(name.trim(), me.device.os);
     this.confirm = confirm ?? this.confirm;
     autoAccept = auto ?? autoAccept;
@@ -568,6 +578,7 @@ class AppModel extends ChangeNotifier {
       );
       a
         ..peer = s.peer.name
+        ..os = s.peer.os
         ..sending = g.iSend || !g.peerSends && a.sending;
       Future<void> tx() async {
         if (!g.iSend) return;
@@ -578,7 +589,7 @@ class AppModel extends ChangeNotifier {
 
       if (g.meFirst) await tx();
       if (g.peerSends) {
-        await _receive(g.session, g.iSend ? Activity(a.peer, sending: false, via: g.session.channel.label) : a);
+        await _receive(g.session, g.iSend ? (Activity(a.peer, sending: false, via: g.session.channel.label)..os = a.os) : a);
       }
       if (!g.meFirst) await tx();
       await g.session.close();
@@ -796,7 +807,9 @@ class AppModel extends ChangeNotifier {
     final id = items.isEmpty ? null : transferId([for (final i in items) i.info]);
     final same = id == null ? null : activity.where((a) => a.active && a.to == (who, id)).firstOrNull;
     if (same != null) return same;
-    final a = Activity(name, sending: items.isNotEmpty, via: via, outgoing: items)..to = (who, id);
+    final a = Activity(name, sending: items.isNotEmpty, via: via, outgoing: items)
+      ..to = (who, id)
+      ..os = devices.where((d) => d.id == who).firstOrNull?.os ?? '';
     a.again = () => _outgoing(who, name, via, items, connect, tries: tries, again: again, intent: intent);
     _list(a);
     try {
@@ -1107,6 +1120,7 @@ class AppModel extends ChangeNotifier {
     _bonjour?.stop();
     _browse?.stop();
     _server?.close();
+    looks.dispose();
     super.dispose();
   }
 }

@@ -10,70 +10,155 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import '../platform.dart';
+import 'lane.dart';
+import 'look.dart';
+import 'motion.dart';
 import 'scan_page.dart' show goToSend;
+import 'scenes.dart';
 import 'shell.dart';
+import 'thumb.dart';
 
 class ActivityPage extends StatelessWidget {
   const ActivityPage(this.m, {super.key});
   final AppModel m;
   @override
-  Widget build(BuildContext context) => PageBody(title: 'Activity', children: [
-        if (m.activity.isEmpty)
-          Text('Transfers appear here while they run and after they finish.',
-              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-        if (m.activity.any((a) => !a.active))
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: TextButton(onPressed: m.clearActivity, child: const Text('Clear finished')),
+  Widget build(BuildContext context) => MotionItems(
+        items: m.activity,
+        item: (context, a, _) => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: ListenableBuilder(listenable: a, builder: (_, _) => ActivityCard(m, a)),
+        ),
+        builder: (context, rows) => PageBody(title: 'Activity', children: [
+          Fold(open: m.activity.isEmpty, child: const _Quiet()),
+          Fold(
+            open: m.activity.any((a) => !a.active),
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton(onPressed: m.clearActivity, child: const Text('Clear finished')),
+            ),
           ),
-        for (final a in m.activity)
-          Padding(
-            key: ObjectKey(a),
-            padding: const EdgeInsets.only(bottom: 12),
-            child: ListenableBuilder(listenable: a, builder: (_, _) => ActivityCard(m, a)),
-          ),
-      ]);
+          ...rows,
+        ]),
+      );
 }
 
-class ActivityCard extends StatelessWidget {
+/// Nothing has been sent yet.
+class _Quiet extends StatelessWidget {
+  const _Quiet();
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 40),
+        child: Column(children: [
+          SizedBox(
+            width: 260,
+            child: Moving(height: 90, until: 7.2, still: 1.2, paint: (c, s, t, l) {
+              for (final (y, way, color) in [(28.0, 1.0, l.out), (62.0, -1.0, l.into)]) {
+                final a = Offset(20, y), b = Offset(s.width - 20, y);
+                dots(c, a, b, l.track);
+                final q = Curves.easeInOutCubic.transform((t % 2.4 / 2.4).clamp(0, 1));
+                final x = way > 0 ? q : 1 - q;
+                c.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.lerp(a, b, x)!, width: 26, height: 26), const Radius.circular(9)), Paint()..color = color);
+              }
+            }),
+          ),
+          const SizedBox(height: 16),
+          Text('Transfers appear here while they run and after they finish.',
+              textAlign: TextAlign.center, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        ]),
+      );
+}
+
+class ActivityCard extends StatefulWidget {
   const ActivityCard(this.m, this.a, {super.key});
   final AppModel m;
   final Activity a;
+  @override
+  State<ActivityCard> createState() => _ActivityCardState();
+}
+
+class _ActivityCardState extends State<ActivityCard> {
+  static const _linger = Duration(milliseconds: 2200);
+  AppModel get m => widget.m;
+  Activity get a => widget.a;
+
+  /// The picture of the way stays a moment, so that the arrival is seen.
+  late bool _lane = a.active || a.ended != null && DateTime.now().difference(a.ended!) < const Duration(milliseconds: 1500);
+  Timer? _close;
+
+  @override
+  void initState() {
+    super.initState();
+    _watch();
+  }
+
+  @override
+  void didUpdateWidget(ActivityCard old) {
+    super.didUpdateWidget(old);
+    _watch();
+  }
+
+  void _watch() {
+    if (a.active) {
+      _lane = true;
+      _close?.cancel();
+      _close = null;
+    } else if (_lane) {
+      _close ??= Timer(_linger, () {
+        if (mounted) setState(() => _lane = false);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _close?.cancel();
+    super.dispose();
+  }
+
+  IconData get _thing {
+    final now = a.progress?.current ?? '';
+    final sent = now.isEmpty ? null : a.outgoing.where((i) => i.name == now).firstOrNull;
+    if (sent != null) return kindIcon(sent.kind);
+    if (a.outgoing.isNotEmpty) return kindIcon(a.outgoing.first.kind);
+    if (now.isNotEmpty) return kindIcon(kindForFile(now));
+    return a.received.isEmpty ? Icons.insert_drive_file_outlined : kindIcon(a.received.first.kind);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context), c = t.colorScheme;
+    final t = Theme.of(context), c = t.colorScheme, l = Look.of(context);
     final p = a.progress;
     final running = a.state == TransferState.running && p != null;
     final left = p?.remaining, all = a.arrived;
+    const digits = [FontFeature.tabularFigures()];
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+        padding: const EdgeInsets.fromLTRB(18, 14, 10, 14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Icon(a.sending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, color: c.primary),
-            const SizedBox(width: 12),
+            Icon(a.sending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, color: l.wayText(a.sending)),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('${a.sending ? 'To' : 'From'} ${a.peer}', style: t.textTheme.titleMedium),
                 Semantics(
                   liveRegion: !running,
-                  child: Text(
-                    running ? '${a.status}, ${(p.fraction * 100).floor()}%' : a.status,
-                    style: TextStyle(color: a.state == TransferState.failed ? c.error : c.onSurfaceVariant),
-                  ),
+                  child: SwapText(a.status, style: TextStyle(color: a.state == TransferState.failed ? c.error : c.onSurfaceVariant)),
                 ),
               ]),
             ),
+            if (running)
+              Text('${(p.fraction * 100).floor()}%',
+                  style: t.textTheme.headlineSmall!.copyWith(fontWeight: FontWeight.w600, color: l.wayText(a.sending), fontFeatures: digits)),
             if (a.active) TextButton(onPressed: a.cancel.cancel, child: const Text('Cancel')),
           ]),
-          if (a.active) ...[
-            const SizedBox(height: 12),
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: LinearProgressIndicator(value: running ? p.fraction : null, minHeight: 6, borderRadius: BorderRadius.circular(3)),
+          Fold(
+            open: _lane,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 8, top: 4),
+              child: Lane(a: a, icon: _thing, mine: m.me.device.os),
             ),
-          ],
+          ),
           const SizedBox(height: 8),
           Text(
             [
@@ -81,32 +166,37 @@ class ActivityCard extends StatelessWidget {
               if (running && p.bytesPerSecond > 0) '${formatBytes(p.bytesPerSecond)}/s',
               if (running && left != null && left.inSeconds > 2)
                 left.inMinutes > 0 ? '${left.inMinutes} min left' : '${left.inSeconds} s left',
-              a.via,
+              // The address of the other device says little to most people.
+              InternetAddress.tryParse(a.via) == null ? a.via : 'Local network',
               if (!a.active) _when(context, a.started),
             ].join('   '),
-            style: t.textTheme.bodySmall!.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            style: t.textTheme.bodySmall!.copyWith(fontFeatures: digits, color: c.onSurfaceVariant),
           ),
           if (a.unfinished && a.outgoing.isNotEmpty)
-            Wrap(spacing: 8, children: [
-              if (a.again != null) FilledButton.tonal(onPressed: () => m.tryAgain(a), child: const Text('Try again')),
-              TextButton(
-                onPressed: () {
-                  m.reuse(a);
-                  m.removeActivity(a);
-                  goToSend();
-                },
-                child: const Text('Send another way'),
-              ),
-            ]),
+            Reveal(child: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(spacing: 8, children: [
+                if (a.again != null) FilledButton.tonal(onPressed: () => m.tryAgain(a), child: const Text('Try again')),
+                TextButton(
+                  onPressed: () {
+                    m.reuse(a);
+                    m.removeActivity(a);
+                    goToSend();
+                  },
+                  child: const Text('Send another way'),
+                ),
+              ]),
+            )),
           if (a.state == TransferState.done && a.sending && a.outgoing.isNotEmpty)
-            TextButton(
+            Reveal(child: TextButton(
+              style: TextButton.styleFrom(padding: const EdgeInsets.only(right: 12), alignment: AlignmentDirectional.centerStart),
               onPressed: () {
                 m.reuse(a);
                 goToSend();
               },
               child: const Text('Send to someone else'),
-            ),
-          for (final (r, inside) in all.take(30)) ReceivedView(m, r, inside: inside),
+            )),
+          for (final (i, (r, inside)) in all.take(30).indexed) Reveal(key: ValueKey(i), index: i, child: ReceivedView(m, r, inside: inside)),
           if (all.length > 30) Text('and ${all.length - 30} more in ${m.saveDir.path}'),
         ]),
       ),
@@ -132,7 +222,7 @@ class ReceivedView extends StatefulWidget {
 }
 
 class _ReceivedViewState extends State<ReceivedView> {
-  bool _show = false;
+  bool _show = false, _opened = false;
 
   Future<void> _copy(String t, bool secret) async {
     await copyText(t, secret: secret);
@@ -183,31 +273,41 @@ class _ReceivedViewState extends State<ReceivedView> {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ListTile(
           contentPadding: EdgeInsets.zero,
-          leading: Icon(kindIcon(r.kind)),
+          leading: ItemPicture(r.kind, path: r.path, size: r.size, incoming: true),
           title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text('${inside.length == 1 ? '1 file' : '${inside.length} files'}, ${formatBytes(inside.fold(0, (n, f) => n + f.size))}'),
-          onTap: () => setState(() => _show = !_show),
+          onTap: () => setState(() {
+            _show = !_show;
+            _opened = true;
+          }),
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(_show ? Icons.expand_less_rounded : Icons.expand_more_rounded, semanticLabel: _show ? 'Hide files' : 'Show files'),
+            AnimatedRotation(
+              turns: _show ? .5 : 0,
+              duration: calm(context) ? Duration.zero : normal,
+              curve: ease,
+              child: Icon(Icons.expand_more_rounded, semanticLabel: _show ? 'Hide files' : 'Show files'),
+            ),
             const SizedBox(width: 8),
             if (r.path != null) TextButton(onPressed: () => _open(r.path!), child: const Text('Open')),
           ]),
         ),
-        if (_show)
-          Padding(
+        Fold(
+          open: _show,
+          child: !_show && !_opened ? const SizedBox() : Padding(
             padding: const EdgeInsetsDirectional.only(start: 16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               for (final f in inside.take(100)) ReceivedView(m, f),
               if (inside.length > 100) Text('and ${inside.length - 100} more'),
             ]),
           ),
+        ),
       ]);
     }
     if (!r.kind.isInline) {
       final share = r.path != null && r.kind != ItemKind.folder && !Platform.isLinux;
       return ListTile(
         contentPadding: EdgeInsets.zero,
-        leading: Icon(kindIcon(r.kind)),
+        leading: ItemPicture(r.kind, path: r.path, size: r.size, incoming: true),
         title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: r.size > 0 ? Text(formatBytes(r.size)) : null,
         trailing: r.path == null
@@ -253,6 +353,7 @@ class _ReceivedViewState extends State<ReceivedView> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (r.name != r.kind.name && event == null) Text(r.name, style: Theme.of(context).textTheme.labelLarge),
         SelectableText(
+          style: Theme.of(context).textTheme.bodyLarge,
           text.length > 4000 ? '${text.substring(0, 4000)}…' : text,
           textDirection: _rtl(text) ? TextDirection.rtl : TextDirection.ltr,
         ),

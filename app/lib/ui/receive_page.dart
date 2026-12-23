@@ -1,11 +1,16 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../model.dart';
 import 'bluetooth_page.dart';
 import 'cable_page.dart';
 import 'code_page.dart';
+import 'look.dart';
+import 'motion.dart';
 import 'nfc_page.dart';
 import 'scan_page.dart';
+import 'scenes.dart';
 import 'shell.dart';
 import 'sound_page.dart';
 
@@ -16,18 +21,53 @@ class ReceivePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     void open(Widget p) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => p));
-    final c = Theme.of(context).colorScheme;
-    return PageBody(title: 'Receive', children: [
+    final t = Theme.of(context), l = Look.of(context), on = m.visible;
+    return PageBody(title: 'Receive', about: on ? 'Nothing to do here. Things arrive once you accept them.' : 'Turn this on to be found.', children: [
       Card(
-        child: ListTile(
-          minTileHeight: 72,
-          leading: Icon(m.visible ? Icons.wifi_tethering_rounded : Icons.wifi_tethering_off_rounded, color: c.primary),
-          title: Text(m.visible ? 'Ready as "${m.me.device.name}"' : 'Hidden from nearby devices'),
-          subtitle: Text(m.visible
-              ? '${m.bluetoothRunning ? 'Devices nearby' : 'Devices on this network'} can find you. You approve each transfer.'
-              : 'Others can still reach you with a code.'),
-          trailing: Switch(value: m.visible, onChanged: (v) => m.update(show: v)),
-        ),
+        child: Column(children: [
+          SizedBox(
+            height: 196,
+            width: double.infinity,
+            child: Stack(alignment: Alignment.center, children: [
+              Positioned.fill(
+                child: on
+                    ? Moving(
+                        // Calls out for a while, then rests until something changes.
+                        until: 120,
+                        still: 2.4,
+                        paint: (c, s, x, l) {
+                          c.clipRect(Offset.zero & s);
+                          final at = s.center(Offset.zero), far = max(s.width / 2, 220.0);
+                          final p = Paint()
+                            ..style = PaintingStyle.stroke
+                            ..strokeWidth = 1.2;
+                          for (var r = 70.0; r < far; r += 34) {
+                            ring(c, at, r, p..color = l.track.withValues(alpha: .75 * (1 - r / far)));
+                          }
+                          rings(c, at, x, l.into, from: 40, to: far, gap: 1.2, strength: 1 - ((x - 117) / 3).clamp(0, 1));
+                        },
+                      )
+                    : const SizedBox(),
+              ),
+              AnimatedContainer(
+                duration: calm(context) ? Duration.zero : normal,
+                width: 84,
+                height: 84,
+                decoration: BoxDecoration(color: on ? l.into : l.track, shape: BoxShape.circle),
+                child: Icon(osIcon(m.me.device.os), size: 38, color: on ? l.onInto : t.colorScheme.onSurfaceVariant),
+              ),
+            ]),
+          ),
+          SwitchListTile(
+            contentPadding: const EdgeInsets.fromLTRB(20, 0, 16, 12),
+            title: SwapText(on ? 'Ready as "${m.me.device.name}"' : 'Hidden from nearby devices', style: t.textTheme.titleMedium),
+            subtitle: Text(on
+                ? '${m.bluetoothRunning ? 'Devices nearby' : 'Devices on this network'} can find you. You approve each transfer.'
+                : 'Others can still reach you with a code.'),
+            value: on,
+            onChanged: (v) => m.update(show: v),
+          ),
+        ]),
       ),
       const SectionTitle('Other ways'),
       TileGroup([

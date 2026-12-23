@@ -5,6 +5,8 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import 'fields.dart';
+import 'look.dart';
+import 'motion.dart';
 import 'shell.dart';
 
 /// Reads everything the app can show: pairing codes, single codes, grids and
@@ -94,7 +96,7 @@ class _ScanPageState extends State<ScanPage> {
           padding: const EdgeInsets.all(16),
           child: Column(children: [
             if (busy) ...[
-              LinearProgressIndicator(value: _light.progress, minHeight: 6, borderRadius: BorderRadius.circular(3)),
+              SmoothBar(_light.progress, color: Look.of(context).into),
               const SizedBox(height: 8),
               Text('${(_light.progress * 100).floor()}% of ${formatBytes(_light.length)}. Keep the whole code in view.'),
             ] else
