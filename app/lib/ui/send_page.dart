@@ -250,8 +250,13 @@ class _WhatState extends State<_What> {
     ]);
   }
 
+  String _files(SendItem i) {
+    final n = m.tray.where((x) => x.name.startsWith('${i.name}/') && x.kind != ItemKind.folder).length;
+    return '$n file${n == 1 ? '' : 's'}';
+  }
+
   String _about(SendItem i) => i.kind == ItemKind.folder
-      ? '${m.tray.where((x) => x.name.startsWith('${i.name}/') && x.kind != ItemKind.folder).length} files'
+      ? _files(i)
       : i.kind.isSecret
       ? 'Hidden'
       : i.preview ?? (i.kind.isInline ? kindLabel(i.kind) : formatBytes(i.size));

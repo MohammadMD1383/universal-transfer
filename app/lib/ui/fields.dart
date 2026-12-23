@@ -18,7 +18,7 @@ Future<List<String>?> askFields(BuildContext c,
         required String action,
         int lines = 1,
         (String, int, Future<String> Function())? fill}) =>
-    showDialog<List<String>>(context: c, builder: (_) => _Fields(title, fields, action, lines, fill));
+    showDialog<List<String>>(context: c, barrierDismissible: false, builder: (_) => _Fields(title, fields, action, lines, fill));
 
 class _Fields extends StatefulWidget {
   const _Fields(this.title, this.fields, this.action, this.lines, this.fill);

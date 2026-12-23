@@ -636,6 +636,8 @@ class AppModel extends ChangeNotifier {
     FormatException(:final message) => message,
     ArgumentError(:final message?) => '$message',
     PlatformException(:final message?) => message,
+    // Linux without the service that shows file dialogs.
+    _ when '$e'.contains('portal.Desktop') => 'This desktop has no file dialog (xdg-desktop-portal). Drag the files into this window instead.',
     _ => '$e'.replaceFirst('Exception: ', ''),
   };
 

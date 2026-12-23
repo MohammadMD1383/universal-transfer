@@ -207,7 +207,7 @@ class AddItems {
   }
 
   Future<void> _event() async {
-    final e = await showDialog<SendItem>(context: c, builder: (_) => const _EventForm());
+    final e = await showDialog<SendItem>(context: c, barrierDismissible: false, builder: (_) => const _EventForm());
     if (e != null) m.add([e]);
   }
 

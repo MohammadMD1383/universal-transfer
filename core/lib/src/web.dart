@@ -290,12 +290,20 @@ class WebShare {
     final name = safeRelativePath(q.uri.queryParameters['name'] ?? 'file');
     final dir = uploads!;
     var target = p.join(dir.path, name);
-    for (var n = 1; await File(target).exists(); n++) {
-      target = p.join(dir.path, p.dirname(name),
-          '${p.basenameWithoutExtension(name)} ($n)${p.extension(name)}');
+    late File tmp;
+    // Two uploads of the same name can run side by side.
+    for (var n = 1; ; n++) {
+      tmp = File('$target.part');
+      if (await FileSystemEntity.type(target) == FileSystemEntityType.notFound) {
+        try {
+          await tmp.create(recursive: true, exclusive: true);
+          break;
+        } on PathExistsException {
+          // Somebody else is writing it. Take the next number.
+        }
+      }
+      target = p.join(dir.path, p.dirname(name), '${p.basenameWithoutExtension(name)} ($n)${p.extension(name)}');
     }
-    final tmp = File('$target.part');
-    await tmp.parent.create(recursive: true);
     final sink = tmp.openWrite();
     var n = 0;
     try {
