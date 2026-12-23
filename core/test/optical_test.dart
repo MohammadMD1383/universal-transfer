@@ -37,8 +37,8 @@ void main() {
 
   test('two-way: both directions finish through heavy loss', () async {
     final a = rnd(40000), b = rnd(700);
-    final x = await DuplexLink.create(a), y = await DuplexLink.create(b);
     var t = 0;
+    final x = await DuplexLink.create(a, now: () => t * 80), y = await DuplexLink.create(b, now: () => t * 80);
     while (x.stage != DuplexStage.finished || y.stage != DuplexStage.finished) {
       if (++t > 2000) fail('stuck');
       final fx = x.next(), fy = y.next();
@@ -48,13 +48,46 @@ void main() {
     }
     expect(y.received, a);
     expect(x.received, b);
-    print('two-way finished after $t frames for ${(40000 / 300).ceil()} blocks');
+    print('two-way finished after $t frames for ${(40000 / 240).ceil()} blocks');
   });
+
+  // Squares across the picture, margins included, for a frame of [n] bytes.
+  int across(int n, int codes) {
+    const fits = {1: 17, 5: 106, 10: 271, 15: 520, 19: 792, 22: 1003, 25: 1273, 27: 1465, 30: 1732};
+    final v = fits.entries.firstWhere((e) => e.value >= n).key;
+    return (17 + 4 * v + 8) * (codes == 1 ? 1 : 2);
+  }
+
+  // Cameras that read squares down to a certain size, 12 pictures a second.
+  for (final (name, finest, clear) in [('good camera', 230, .9), ('average camera', 175, .75), ('poor camera', 115, .6)]) {
+    test('two-way: 250 KB each way, $name', () async {
+      final a = rnd(250000), b = rnd(250000);
+      var t = 0;
+      final x = await DuplexLink.create(a, now: () => t), y = await DuplexLink.create(b, now: () => t);
+      Future<void> look(DuplexLink from, DuplexLink to) async {
+        for (var i = from.level.codes, n = i; i > 0; i--) {
+          final f = from.next();
+          if (r.nextDouble() < (across(f.length, n) > finest ? .02 : clear)) await to.onFrame(f);
+        }
+      }
+
+      while (x.stage != DuplexStage.finished || y.stage != DuplexStage.finished) {
+        t += 83;
+        if (t > 600000) fail('stuck');
+        await look(x, y);
+        await look(y, x);
+      }
+      expect([y.received, x.received], [a, b]);
+      print('250 KB each way, $name: ${(t / 1000).toStringAsFixed(0)} s, ${(500000 / t).toStringAsFixed(0)} KB/s together');
+    });
+  }
 
   test('bundle with and without passphrase', () async {
     final items = [SendItem.text('hello ' * 100), SendItem.bytes(rnd(500), kind: ItemKind.file, name: 'a.bin')];
     final plain = await Bundle.pack(items);
     expect(plain.length, lessThan(800));
+    final hurt = Uint8List.fromList(plain)..[20] ^= 4;
+    expect(() => Bundle.unpack(hurt), throwsFormatException);
     expect((await Bundle.unpack(plain))[0].text, 'hello ' * 100);
     final locked = await Bundle.pack(items, passphrase: '1234');
     expect(Bundle.needsPassphrase(locked), true);

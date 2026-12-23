@@ -12,7 +12,7 @@ import 'util.dart';
 /// where there is no connection to negotiate over.
 class Bundle {
   static Future<Uint8List> pack(List<SendItem> items, {String? passphrase}) async {
-    // A lone piece of text, the usual case for sound, costs two extra bytes.
+    // A lone piece of text, the usual case for sound, costs six extra bytes.
     if (items.length == 1 && items.first.kind.isInline && items.first.name == items.first.kind.name) {
       final b = await items.first.readAll();
       final z = zlib.encode(b);
@@ -40,12 +40,18 @@ class Bundle {
       final box = await _aead.encrypt(out, secretKey: await _derive(passphrase, salt), nonce: Uint8List(12));
       out = concat([[2], salt, box.cipherText, box.mac.bytes]);
     }
-    return out;
+    // Every frame and sound packet has its own CRC. This one covers the whole.
+    return concat([out, (ByteData(4)..setUint32(0, crc32(out))).buffer.asUint8List()]);
   }
 
   static bool needsPassphrase(Uint8List d) => d.isNotEmpty && d[0] == 2;
 
   static Future<List<ReceivedItem>> unpack(Uint8List d, {String? passphrase}) async {
+    final n = d.length - 4;
+    if (n < 2 || ByteData.sublistView(d).getUint32(n) != crc32(Uint8List.sublistView(d, 0, n))) {
+      throw const FormatException('It was damaged on the way. Send it again.');
+    }
+    d = Uint8List.sublistView(d, 0, n);
     if (needsPassphrase(d)) {
       if (passphrase == null) throw const WrongPassphrase();
       try {
@@ -59,14 +65,14 @@ class Bundle {
     }
     if (d[0] == 3 || d[0] == 4) {
       final b = d[0] == 4 ? _inflate(d.sublist(2)) : d.sublist(2);
-      final k = ItemKind.values[d[1]];
+      final k = ItemKind.values[d[1] < ItemKind.values.length ? d[1] : 0];
       return [ReceivedItem(k, k.name, b.length, bytes: b)];
     }
     final raw = d[0] == 1 ? _inflate(d.sublist(1)) : d.sublist(1);
-    final n = ByteData.sublistView(raw).getUint32(0);
-    final infos = (jsonDecode(utf8.decode(raw.sublist(4, 4 + n))) as List)
+    final h = ByteData.sublistView(raw).getUint32(0);
+    final infos = (jsonDecode(utf8.decode(raw.sublist(4, 4 + h))) as List)
         .map((j) => ItemInfo.fromJson(j as Map<String, dynamic>));
-    var o = 4 + n;
+    var o = 4 + h;
     return [
       for (final i in infos)
         ReceivedItem(i.kind, i.name, i.size, bytes: Uint8List.sublistView(raw, o, o += i.size)),
