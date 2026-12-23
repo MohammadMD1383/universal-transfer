@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.PersistableBundle
 import android.provider.ContactsContract
 import android.provider.Settings
+import android.widget.Toast
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -248,7 +249,10 @@ class MainActivity : FlutterActivity() {
         if (i.action != Intent.ACTION_SEND && i.action != Intent.ACTION_SEND_MULTIPLE) return
         io.execute {
             val l = files.shared(i)
-            if (l.isEmpty()) return@execute
+            if (l.isEmpty()) {
+                main.post { Toast.makeText(this, "The other app did not allow this to be opened", Toast.LENGTH_LONG).show() }
+                return@execute
+            }
             main.post {
                 if (announce) Events.send("shared", "items" to l) else shared = shared + l
                 // Dart may have asked before a slow file was measured.

@@ -360,6 +360,13 @@ Future<List<ReceivedItem>> receiveItems(
   final tmp = Directory(
     p.join(folder.path, '.universal-transfer', '${s.peerId.substring(0, 16)}-${offer.id}'),
   );
+  Future<void> clear() async {
+    if (await tmp.exists()) await tmp.delete(recursive: true);
+    try {
+      await tmp.parent.delete(); // stays while another transfer uses it
+    } catch (_) {}
+  }
+
   final items = offer.items;
   final memory = <int, Uint8List>{};
   final got = [for (final _ in items) Ranges()];
@@ -528,9 +535,10 @@ Future<List<ReceivedItem>> receiveItems(
           );
         } catch (_) {}
       }
-      result.add(ReceivedItem(it.kind, rel.join('/'), it.size, path: target));
+      // The name it was saved under, which can differ from the one it had.
+      result.add(ReceivedItem(it.kind, p.split(p.relative(target, from: folder.path)).join('/'), it.size, path: target));
     }
-    await tmp.delete(recursive: true);
+    await clear();
     over = true;
     await s.sendJson({'t': 'done'});
     prog.done = prog.total;
@@ -544,7 +552,7 @@ Future<List<ReceivedItem>> receiveItems(
     } catch (_) {} // already closed
     if (cancel?.cancelled ?? false) {
       over = true;
-      if (await tmp.exists()) await tmp.delete(recursive: true);
+      await clear();
       throw const TransferStopped('Cancelled');
     }
     rethrow;

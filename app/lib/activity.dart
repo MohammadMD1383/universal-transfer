@@ -20,6 +20,18 @@ class Activity extends ChangeNotifier {
   List<ReceivedItem> received = const [];
   int items = 0, bytes = 0;
 
+  /// What arrived, with the files of a folder kept together under it.
+  List<(ReceivedItem, List<ReceivedItem>)> get arrived {
+    final folders = {for (final r in received) if (r.kind == ItemKind.folder) r.name: <ReceivedItem>[]};
+    final out = <(ReceivedItem, List<ReceivedItem>)>[];
+    for (final r in received) {
+      final cut = r.name.indexOf('/');
+      final f = cut < 0 || r.kind.isInline ? null : folders[r.name.substring(0, cut)];
+      f == null ? out.add((r, folders[r.name] ?? const [])) : f.add(r);
+    }
+    return out;
+  }
+
   /// What this row sends, kept so that a failed one can be tried again.
   List<SendItem> outgoing;
   Future<void> Function()? again;

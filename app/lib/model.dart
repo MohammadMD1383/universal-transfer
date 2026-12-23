@@ -693,6 +693,13 @@ class AppModel extends ChangeNotifier {
         out.add(r);
       }
     }
+    // Folders are empty here once their files have moved.
+    for (final r in l.where((r) => r.kind == ItemKind.folder && r.path != null)) {
+      final d = Directory(r.path!);
+      try {
+        if (await d.list(recursive: true).every((e) => e is Directory)) await d.delete(recursive: true);
+      } catch (_) {}
+    }
     return out;
   }
 
@@ -757,15 +764,17 @@ class AppModel extends ChangeNotifier {
 
   /// Reconnects by itself after an interruption, and continues where it was.
   Future<Activity> _outgoing(String name, String via, List<SendItem> items, Future<SecureSession> Function(Activity) connect,
-      {int tries = 5, String again = 'Connection lost. Trying again', String intent = ''}) async {
+      {int tries = 5, String? again, String intent = ''}) async {
     final a = Activity(name, sending: items.isNotEmpty, via: via, outgoing: items);
     a.again = () => _outgoing(name, via, items, connect, tries: tries, again: again, intent: intent);
     _list(a);
+    var met = false;
     for (var n = 1; ; n++) {
       SecureSession? s;
       try {
         a.cancel.check();
         s = await connect(a);
+        met = true;
         a.via = s.channel.label;
         final any = await _talk(s, items, a, via: intent, fast: _slow(s.channel));
         if (a.active) a.set(TransferState.stopped, any ? 'Declined' : 'Connected, but neither device had anything to send');
@@ -776,7 +785,7 @@ class AppModel extends ChangeNotifier {
           _fail(a, e);
           return a;
         }
-        a.set(TransferState.connecting, again);
+        a.set(TransferState.connecting, again ?? (met ? 'Connection lost. Trying again' : 'Not reached yet. Trying again'));
         await Future<void>.delayed(Duration(seconds: n < 5 ? 2 * n : 10));
       }
     }

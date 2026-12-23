@@ -171,4 +171,16 @@ void main() {
     expect(readAddress('[fd00::2]:4000'), ('fd00::2', 4000));
     expect(readAddress('a:b'), null);
   });
+
+  test('the files of a folder are listed under it', () {
+    final a = Activity('x', sending: false, via: '')
+      ..received = [
+        ReceivedItem(ItemKind.folder, 'trip', 0),
+        ReceivedItem(ItemKind.image, 'trip/a.jpg', 5),
+        ReceivedItem(ItemKind.image, 'trip/day 2/b.jpg', 6),
+        ReceivedItem(ItemKind.file, 'c.bin', 7),
+        ReceivedItem(ItemKind.link, 'a/b', 3),
+      ];
+    expect([for (final (r, inside) in a.arrived) '${r.name} ${inside.length}'], ['trip 2', 'c.bin 0', 'a/b 0']);
+  });
 }

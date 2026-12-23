@@ -45,7 +45,7 @@ class ActivityCard extends StatelessWidget {
     final t = Theme.of(context), c = t.colorScheme;
     final p = a.progress;
     final running = a.state == TransferState.running && p != null;
-    final left = p?.remaining;
+    final left = p?.remaining, all = a.arrived;
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
@@ -106,8 +106,8 @@ class ActivityCard extends StatelessWidget {
               },
               child: const Text('Send to someone else'),
             ),
-          for (final r in a.received.take(30)) ReceivedView(m, r),
-          if (a.received.length > 30) Text('and ${a.received.length - 30} more in ${m.saveDir.path}'),
+          for (final (r, inside) in all.take(30)) ReceivedView(m, r, inside: inside),
+          if (all.length > 30) Text('and ${all.length - 30} more in ${m.saveDir.path}'),
         ]),
       ),
     );
@@ -121,9 +121,12 @@ String _when(BuildContext c, DateTime t) {
 }
 
 class ReceivedView extends StatefulWidget {
-  const ReceivedView(this.m, this.r, {super.key});
+  const ReceivedView(this.m, this.r, {super.key, this.inside = const []});
   final AppModel m;
   final ReceivedItem r;
+
+  /// The files of a folder.
+  final List<ReceivedItem> inside;
   @override
   State<ReceivedView> createState() => _ReceivedViewState();
 }
@@ -175,7 +178,31 @@ class _ReceivedViewState extends State<ReceivedView> {
 
   @override
   Widget build(BuildContext context) {
-    final r = widget.r, m = widget.m;
+    final r = widget.r, m = widget.m, inside = widget.inside;
+    if (inside.isNotEmpty) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(kindIcon(r.kind)),
+          title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text('${inside.length == 1 ? '1 file' : '${inside.length} files'}, ${formatBytes(inside.fold(0, (n, f) => n + f.size))}'),
+          onTap: () => setState(() => _show = !_show),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(_show ? Icons.expand_less_rounded : Icons.expand_more_rounded, semanticLabel: _show ? 'Hide files' : 'Show files'),
+            const SizedBox(width: 8),
+            if (r.path != null) TextButton(onPressed: () => _open(r.path!), child: const Text('Open')),
+          ]),
+        ),
+        if (_show)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (final f in inside.take(100)) ReceivedView(m, f),
+              if (inside.length > 100) Text('and ${inside.length - 100} more'),
+            ]),
+          ),
+      ]);
+    }
     if (!r.kind.isInline) {
       final share = r.path != null && r.kind != ItemKind.folder && !Platform.isLinux;
       return ListTile(

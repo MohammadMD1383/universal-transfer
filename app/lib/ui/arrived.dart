@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import 'activity_page.dart';
@@ -11,14 +12,16 @@ Future<void> showArrived(BuildContext context, AppModel m, Activity a) => showMo
       isScrollControlled: true,
       showDragHandle: true,
       builder: (c) {
-        final now = a.received.where((r) => r.kind.isInline).toList(), files = a.received.length - now.length;
+        final all = [for (final (r, _) in a.arrived) r];
+        final now = all.where((r) => r.kind.isInline).toList(), files = all.length - now.length;
+        final folder = all.any((r) => r.kind == ItemKind.folder);
         return ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * .8),
           child: SafeArea(
             child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 0, 12, 20), children: [
               Semantics(
                 header: true,
-                child: Text('${a.peer} sent ${now.length == 1 && files == 0 ? describeReceived(now.first) : '${a.received.length} items'}',
+                child: Text('${a.peer} sent ${now.length == 1 && files == 0 ? describeReceived(now.first) : '${all.length} items'}',
                     style: Theme.of(c).textTheme.titleLarge),
               ),
               for (final r in now.take(10)) ReceivedView(m, r),
@@ -32,7 +35,11 @@ Future<void> showArrived(BuildContext context, AppModel m, Activity a) => showMo
                         Navigator.pop(c);
                         Shell.of(context)?.go(2);
                       },
-                      child: Text(files > 0 ? 'See the ${files == 1 ? 'file' : '$files files'} too' : 'See all'),
+                      child: Text(files == 0
+                          ? 'See all'
+                          : files == 1
+                          ? 'See the ${folder ? 'folder' : 'file'} too'
+                          : 'See the $files ${folder ? 'files and folders' : 'files'} too'),
                     ),
                   ),
                 ),

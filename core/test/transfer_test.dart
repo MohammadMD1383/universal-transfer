@@ -173,7 +173,7 @@ void main() {
       throwsA(isA<TransferStopped>()),
     );
     await e2;
-    expect(Directory(p.join(dst.path, '.universal-transfer')).listSync(), isEmpty);
+    expect(Directory(p.join(dst.path, '.universal-transfer')).existsSync(), isFalse);
   });
 
   /// A receiving device on a real socket.
@@ -231,7 +231,7 @@ void main() {
       expect(File(p.join(dst.path, 'many', '$i.txt')).readAsBytesSync(), noise(i * 7, i));
     }
     expect(File(p.join(dst.path, 'memory.bin')).readAsBytesSync(), noise(700000));
-    expect(Directory(p.join(dst.path, '.universal-transfer')).listSync(), isEmpty);
+    expect(Directory(p.join(dst.path, '.universal-transfer')).existsSync(), isFalse);
     await srv.close();
   });
 
