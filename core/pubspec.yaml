@@ -1,0 +1,14 @@
+name: transfer_core
+description: Transport-independent engine of Universal Transfer.
+version: 1.0.0
+publish_to: none
+environment:
+  sdk: ^3.10.0
+dependencies:
+  cryptography: ^2.9.0
+  crypto: ^3.0.3
+  basic_utils: ^5.8.2
+  ffi: ^2.1.0
+  path: ^1.9.0
+dev_dependencies:
+  test: ^1.25.0
