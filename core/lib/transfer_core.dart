@@ -21,3 +21,4 @@ export 'src/usb_accessory.dart';
 export 'src/usbmux.dart';
 export 'src/exchange.dart';
 export 'src/mdns.dart';
+export 'src/usbmux_host.dart';
