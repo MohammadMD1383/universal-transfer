@@ -74,10 +74,19 @@ class _CablePageState extends State<CablePage> {
               : Platform.isAndroid
               ? 'Works with a computer, another Android phone or an iPhone. If two phones only charge, turn the cable around.'
               : Platform.isWindows
-              ? 'Android works right away. For an iPhone, Windows needs the Apple Devices app or iTunes.'
+              ? 'For an iPhone, Windows needs the Apple Devices app or iTunes. If an Android phone is not found, turn on USB tethering in its settings, under hotspot. The cable then works as a network and the phone appears under Nearby devices.'
               : 'Works with Android and iPhone. Two computers can use a network cable instead: they appear under Nearby devices.',
           style: TextStyle(color: c.onSurfaceVariant),
         ),
+        if (Platform.isAndroid)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('If a Windows computer does not find this phone, turn on USB tethering. The cable then works as a network, and the computer appears under Nearby devices.',
+                  style: TextStyle(color: c.onSurfaceVariant)),
+              TextButton(onPressed: () => Native.call<void>('tetherSettings'), child: const Text('Open tethering settings')),
+            ]),
+          ),
         if (!Native.isPhone && !UsbAccessory.available)
           Padding(
             padding: const EdgeInsets.only(top: 12),

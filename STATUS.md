@@ -2,24 +2,27 @@
 
 ## Tested by running it
 
-- Two copies of the Linux app: finding each other, comparing the 4-digit code, sending and receiving text.
-- Android app on an emulator (Android 14): starts, receives a 5 MB file and text from Linux with the file identical, saves to Downloads, takes text from the share menu, and creates its temporary Wi-Fi network when there is none.
-- Browser page in Chrome at phone size: opened from the on-screen code, text and password decrypted in the page, a 3 MB file sent back.
-- Sound between two Linux copies through a virtual speaker and microphone.
-- Moving codes: drawn, tilted, blurred, given noise, then read by the app's scanner. Also face to face, both directions.
-- Command line tool: 1 GB between two processes on one computer at 58 MB/s, files identical.
-- Engine tests: published encryption test vectors, resume after a break, damaged partial files, unsafe file names, a stranger relaying in the middle.
+- Two whole copies of the app on one network (`app/test/model_test.dart`): finding each other, confirming once, moving a file and text, declining and trying again, refusing an unconfirmed device, fetching what the other holds ready, pairing codes in both directions, history without text.
+- Direct network cable without a router: two separated networks joined by a virtual cable, 60 MB identical.
+- Own Bonjour on Linux against the system's Avahi: each sees the other.
+- Browser page in Chrome: opened with the scanned code and with only the 4-digit number, password shown, files stored only after a yes, a refusal shown.
+- Codes on screen (`app/test/light_test.dart`): drawn, tilted, blurred, given noise, read by the app's own scanner, at every density. Face to face, both directions.
+- Speed: 600 MB between two processes on one computer at about 270 MB/s, encrypted and checked. Plain HTTP without encryption did 290 to 370 MB/s on the same computer.
+- Engine tests: published encryption vectors, resume after a break, damaged partial files, unsafe file names, a stranger relaying in the middle.
 
 ## Tested only against stand-ins
 
-Bluetooth packets (with losses), NFC exchange, iPhone cable, sound with echo and noise, choosing hotspot or shared network.
+- iPhone on an Android phone's cable: a simulated iPhone that follows the same USB protocol, 3 MB each way.
+- iPhone on a computer's cable, NFC exchange, Bluetooth packets with losses, sound with echo and noise, choosing hotspot or shared network.
+- Being found over Bluetooth on Linux: a stand-in for the system's Bluetooth service.
 
 ## Needs real devices
 
-- Android: a second device joining the temporary network, NFC in both roles, Bluetooth, USB cable, camera, microphone, transfers with the screen off.
+- Android: a second device joining the temporary network, NFC in both roles, Bluetooth, cable in both roles and with an iPhone, camera, microphone, contacts, location, installing an app in parts, transfers with the screen off.
 - iPhone and Mac: everything. The Swift code has only had a syntax check. It has never been compiled, because that needs a Mac.
 - Windows: everything. The app has never been compiled there, because that needs Windows.
 - Linux: hotspot, Bluetooth, cable and camera.
+- Network over IPv6 only: this test computer has no IPv6.
 - Light and sound speeds with a real camera, screen, speaker and room.
 
 `.github/workflows/build.yml` compiles all five as soon as the project is on GitHub. It has not run yet.
@@ -28,28 +31,28 @@ Bluetooth packets (with losses), NFC exchange, iPhone cable, sound with echo and
 
 | | Android | iPhone | Computer |
 | --- | --- | --- | --- |
-| **Android** | Wi-Fi, hotspot, Bluetooth, NFC, cable, light, sound | Wi-Fi, hotspot made by Android, Bluetooth, NFC with the iPhone reading, light, sound | Wi-Fi, hotspot, Bluetooth, cable, light, sound |
-| **iPhone** | | Wi-Fi, direct Apple link, Bluetooth, light, sound | Wi-Fi, hotspot made by the computer, Bluetooth, cable, light, sound. Mac: direct Apple link too |
-| **Computer** | | | Wi-Fi, network cable, hotspot, Bluetooth except between two Linux computers, light, sound |
+| **Android** | Wi-Fi, hotspot, Bluetooth, NFC, USB cable, light, sound | Wi-Fi, hotspot made by Android, Bluetooth, NFC with the iPhone reading, USB cable, light, sound | Wi-Fi, hotspot, Bluetooth, USB cable, light, sound |
+| **iPhone** | | Wi-Fi, direct Apple link, Bluetooth, network cable with adapters, light, sound | Wi-Fi, hotspot made by the computer, Bluetooth, USB cable, light, sound. Mac: direct Apple link too |
+| **Computer** | | | Wi-Fi, network cable, hotspot, Bluetooth, light, sound |
 
-## Limits set by the systems
+## Limits set by the systems, and what to use instead
 
-- **An iPhone app cannot create a hotspot.** The other device makes it. Two iPhones use Apple's direct link instead. iOS and Android ask the person before joining.
-- **No NFC between two iPhones.** iPhone apps can read, but answering as a card needs a special Apple agreement, in Europe only. Android to iPhone works with the iPhone reading.
-- **No Android-iPhone or iPhone-iPhone USB cable.** An iPhone does not accept Android's cable protocol, and direct iPhone-to-iPhone data could not be confirmed. Two iPhones with network adapters count as a network cable.
-- **Android to iPhone has no direct Wi-Fi link** without a shared or temporary network.
-- **Linux can start a Bluetooth connection but cannot be found by one.** The Mac hotspot has to be switched on by hand, since macOS offers apps no way to do it.
+- **iPhone to iPhone over a plain USB cable:** the two only charge each other, and [Apple offers apps no data link](https://developer.apple.com/forums/thread/744559) for it. Instead they connect directly without Wi-Fi, the way AirDrop does, or with a [USB network adapter](https://developer.apple.com/forums/thread/790725) on each.
+- **iPhone to iPhone by NFC:** an iPhone can read but not answer as a card without a [special agreement with Apple](https://nfcore.app/en-GB/guides/iphone-nfc-chip-opened-third-party-apps). Android to iPhone works with the iPhone reading.
+- **An iPhone or Mac app cannot create a hotspot.** The other device makes it. Two Apple devices use the direct link. iOS and Android ask the person before joining.
+- **Direct Wi-Fi between Android and iPhone without any network** (Wi-Fi Aware, iOS 26 and later) needs a [permission from Apple](https://developer.apple.com/documentation/WiFiAware) and has no proven Android counterpart yet. The temporary network does the same job.
 - **Browser page:** files travel unencrypted on the local network, because browsers refuse unknown certificates on local addresses. Text and passwords are encrypted. For private files use the app on both devices.
 - **An iPhone stops transfers soon after the app leaves the screen.** They continue when it is opened again.
-- **Android apps made of several parts** (most from the Play Store) are not offered for sending, because one part alone cannot be installed.
-- **Windows cable to Android** needs the WinUSB driver assigned to the phone once, for example with Zadig.
+- **Android phone on a Windows computer's cable** needs the WinUSB driver assigned once, for example with Zadig. Without it, turn on USB tethering on the phone: the cable then acts as a network and the two find each other.
+- **iPhone share menu:** files can be opened in the app from other apps. Text and links have to be pasted, because a share extension could not be built and tried without a Mac.
 
 ## Speeds to expect
 
 | Way | Roughly | Basis |
 | --- | --- | --- |
-| Wi-Fi, network cable | the speed of the network, up to about 58 MB/s here | measured on one computer |
-| Moving codes | 7 KB/s for one code at 12 per second, 28 KB/s for four | calculated, all codes read in simulation |
+| Wi-Fi, network cable | the speed of the network, up to about 270 MB/s here | measured on one computer |
+| Codes, face to face | 250 KB each way in 8 s with a good camera, 15 s average, over a minute with a poor one | simulated |
+| Moving codes, one way | 7 KB/s for one code at 12 per second, 28 KB/s for four | calculated, all codes read in simulation |
 | Sound | 35 bytes a second, 13 in noisy or near-silent mode | calculated from the format |
 | NFC only | about 12 KB/s at best, less with an iPhone | estimate |
 

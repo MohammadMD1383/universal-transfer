@@ -411,6 +411,10 @@ class AppModel extends ChangeNotifier {
   void addShared(List<Object?> items) {
     for (final m in items.cast<Map<Object?, Object?>>()) {
       final t = m['text'] as String?;
+      if (m['path'] case final String path) {
+        addPaths([path]);
+        continue;
+      }
       add([t != null ? SendItem.text(t) : Native.contentItem(m)]);
     }
   }

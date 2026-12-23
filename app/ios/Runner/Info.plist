@@ -55,11 +55,17 @@
 		<string>_utransfer-p2p._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>To scan codes shown on another device.</string>
+	<string>To scan codes shown on another device, and to take photos you want to send.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>To find and send to devices on the same network.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>To send where you are, when you choose that.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>To save received photos and videos when you choose that.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>To send a contact you pick.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>To receive data as sound. Nothing is recorded or kept.</string>
+	<string>To receive data as sound, and to record voice messages you want to send.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>To choose photos to send.</string>
 	<key>UIApplicationSceneManifest</key>

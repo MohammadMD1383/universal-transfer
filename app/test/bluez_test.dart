@@ -76,8 +76,7 @@ void main() {
     final s = await SecureSession.connect(link, phone), c = await heard.future;
     expect(s.code, c.code);
     final data = randomBytes(60000), dir = Directory.systemTemp.createTempSync('utble');
-    final got = () async => receiveItems(c, await readOffer(c), dir);
-    final r = got();
+    final r = readOffer(c).then((o) => receiveItems(c, o, dir));
     await sendItems(s, [SendItem.bytes(data, kind: ItemKind.file, name: 'x.bin')]);
     await r;
     expect(File('${dir.path}/x.bin').readAsBytesSync(), data);

@@ -6,6 +6,22 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Universal Transfer</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Any file</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.data</string>
+				<string>public.folder</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>
@@ -39,8 +55,10 @@
 	<string>To find and send to devices on the same network.</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
+	<key>NSLocationUsageDescription</key>
+	<string>To send where you are, when you choose that.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>To receive data as sound. Nothing is recorded or kept.</string>
+	<string>To receive data as sound, and to record voice messages you want to send.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

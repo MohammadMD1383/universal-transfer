@@ -134,7 +134,7 @@ class _ReceivedViewState extends State<ReceivedView> {
   Future<void> _copy(String t, bool secret) async {
     await copyText(t, secret: secret);
     if (mounted) toast(context, secret ? 'Copied. It leaves the clipboard in 45 seconds.' : 'Copied');
-    if (!secret) return;
+    if (!secret || Platform.isIOS) return; // An iPhone forgets it by itself.
     Timer(const Duration(seconds: 45), () async {
       // Only if it is still ours: never wipe something copied since.
       if ((await Clipboard.getData(Clipboard.kTextPlain))?.text == t) {

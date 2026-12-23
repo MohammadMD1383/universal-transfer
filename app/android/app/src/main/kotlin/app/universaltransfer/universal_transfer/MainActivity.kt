@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.provider.ContactsContract
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -141,6 +142,7 @@ class MainActivity : FlutterActivity() {
             "installApp" -> r.later { files.install(c.argument("uri")!!) }
             "openDownloads" -> r.ok(start(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)))
             "shareFile" -> r.ok(shareFile(Uri.parse(c.argument("uri")!!)))
+            "tetherSettings" -> r.ok(tetherSettings())
             "openMap" -> r.ok(start(Intent(Intent.ACTION_VIEW, Uri.parse(c.argument("url")!!))))
             "openLink" -> r.ok(open(c.argument("url")!!))
             else -> r.fail(Shown("Not available on this phone"))
@@ -214,6 +216,13 @@ class MainActivity : FlutterActivity() {
         m.setPrimaryClip(ClipData.newPlainText("", text).apply {
             description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
         })
+    }
+
+    /** Where the cable can be made to act as a network, for computers that know no other way. */
+    private fun tetherSettings() = try {
+        startActivity(Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings"))
+    } catch (_: Exception) {
+        start(Intent(Settings.ACTION_WIRELESS_SETTINGS))
     }
 
     /** Offers a file from Downloads to other apps. */

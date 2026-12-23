@@ -1,3 +1,5 @@
+import Contacts
+import ContactsUI
 import CoreNFC
 import Flutter
 import NetworkExtension
@@ -16,6 +18,7 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
   private var awake = 0
   private var background = UIBackgroundTaskIdentifier.invalid
   private var folderReply: FlutterResult?
+  private var contactReply: FlutterResult?
   private var folders: [URL] = []
   private var open: [Int: FileHandle] = [:]
   private var nextId = 0
@@ -49,7 +52,7 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     let a = c.arguments as? [String: Any] ?? [:]
     switch c.method {
     case "caps":
-      r(["joinWifi": true, "nfcRead": NFCTagReaderSession.readingAvailable, "appleP2p": true])
+      r(["joinWifi": true, "nfcRead": NFCTagReaderSession.readingAvailable, "appleP2p": true, "contacts": true])
     case "p2pStart":
       direct.start(id: a["id"] as! String, name: a["name"] as! String, os: a["os"] as! String,
                    port: a["port"] as! Int, visible: a["visible"] as! Bool)
@@ -71,6 +74,12 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
       }
     case "nfcCard": r(nil) // Apple keeps answering as a card for itself.
     case "pickFolder": pickFolder(r)
+    case "pickContact": pickContact(r)
+    case "copySecret":
+      // Stays on this device and leaves the clipboard by itself.
+      UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: a["text"] as! String]],
+                                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(45)])
+      r(nil)
     case "openContent": openContent(a["uri"] as! String, (a["start"] as! NSNumber).uint64Value, r)
     case "readContent":
       let id = a["id"] as! Int, n = a["n"] as! Int
@@ -154,10 +163,22 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     return m
   }
 
+  private var top: UIViewController? {
+    UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
+  }
+
+  private func pickContact(_ r: @escaping FlutterResult) {
+    guard let top else { return r(nil) }
+    contactReply?(nil)
+    contactReply = r
+    // Apple's own list, which hands over the chosen contact and nothing else.
+    let p = CNContactPickerViewController()
+    p.delegate = self
+    top.present(p, animated: true)
+  }
+
   private func pickFolder(_ r: @escaping FlutterResult) {
-    guard let top = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first?.rootViewController else {
-      return r([[String: Any]]())
-    }
+    guard let top else { return r([[String: Any]]()) }
     folderReply?([[String: Any]]())
     folderReply = r
     let p = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
@@ -215,6 +236,35 @@ extension NativeBridge: UIDocumentPickerDelegate {
       }
       DispatchQueue.main.async { r(out) }
     }
+  }
+}
+
+extension NativeBridge: CNContactPickerDelegate {
+  func contactPickerDidCancel(_: CNContactPickerViewController) {
+    contactReply?(nil)
+    contactReply = nil
+  }
+
+  func contactPicker(_: CNContactPickerViewController, didSelect c: CNContact) {
+    let name = CNContactFormatter.string(from: c, style: .fullName) ?? "Contact"
+    contactReply?(["name": name, "card": card(c, name)])
+    contactReply = nil
+  }
+
+  private func card(_ c: CNContact, _ name: String) -> String {
+    // Asking for a detail that was not handed over would end the app.
+    if c.areKeysAvailable([CNContactVCardSerialization.descriptorForRequiredKeys()]),
+       let d = try? CNContactVCardSerialization.data(with: [c]), let s = String(data: d, encoding: .utf8) {
+      return s
+    }
+    func e(_ s: String) -> String {
+      s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: ";", with: "\\;")
+        .replacingOccurrences(of: ",", with: "\\,").replacingOccurrences(of: "\n", with: " ")
+    }
+    var out = ["BEGIN:VCARD", "VERSION:3.0", "N:;\(e(name));;;", "FN:\(e(name))"]
+    if c.isKeyAvailable(CNContactPhoneNumbersKey) { out += c.phoneNumbers.map { "TEL;TYPE=CELL:\(e($0.value.stringValue))" } }
+    if c.isKeyAvailable(CNContactEmailAddressesKey) { out += c.emailAddresses.map { "EMAIL:\(e($0.value as String))" } }
+    return (out + ["END:VCARD", ""]).joined(separator: "\r\n")
   }
 }
 

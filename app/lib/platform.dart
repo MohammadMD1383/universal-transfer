@@ -62,18 +62,28 @@ class Native {
   static SendItem contentItem(Map<Object?, Object?> m) {
     final name = m['name']! as String, uri = m['uri'] as String?;
     final dir = m['dir'] == true;
+    // On an iPhone these are ordinary paths that the person has opened for us.
+    final path = !dir && Platform.isIOS && (uri?.startsWith('file:') ?? false) ? Uri.parse(uri!).toFilePath() : null;
     return SendItem(
       kind: dir ? ItemKind.folder : kindForFile(name),
       name: name,
       size: (m['size'] as int?) ?? 0,
       modified: m['modified'] == null ? null : DateTime.fromMillisecondsSinceEpoch(m['modified']! as int),
-      open: (start) => dir ? const Stream.empty() : _content(uri!, start),
+      open: (start) => dir
+          ? const Stream.empty()
+          : path != null
+          ? File(path).openRead(start)
+          : _content(uri!, start),
       // An open file's number lets several connections read it at once. Not
       // every app that shares something can give one.
-      lane: dir || !Platform.isAndroid ? null : LaneSource(
-        () async => (path: null, fd: await call<int>('contentFd', {'uri': uri})),
-        (fd) => call<void>('closeFd', {'fd': fd}),
-      ),
+      lane: path != null
+          ? LaneSource.path(path)
+          : dir || !Platform.isAndroid
+          ? null
+          : LaneSource(
+              () async => (path: null, fd: await call<int>('contentFd', {'uri': uri})),
+              (fd) => call<void>('closeFd', {'fd': fd}),
+            ),
     );
   }
 

@@ -9,6 +9,7 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
   private lazy var direct = PeerToPeer { [weak self] e in
     DispatchQueue.main.async { self?.sink?(e) }
   }
+  private var waiting: [[String: Any]] = []
   private var awake = 0
   private var activity: NSObjectProtocol?
 
@@ -28,6 +29,13 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     return nil
   }
 
+  /// Files opened with this app, or dropped on its icon.
+  func opened(_ urls: [URL]) {
+    let l = urls.filter(\.isFileURL).map { ["path": $0.path] as [String: Any] }
+    guard !l.isEmpty else { return }
+    if let sink { sink(["e": "shared", "items": l]) } else { waiting += l }
+  }
+
   private func handle(_ c: FlutterMethodCall, _ r: @escaping FlutterResult) {
     let a = c.arguments as? [String: Any] ?? [:]
     switch c.method {
@@ -36,7 +44,16 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
       direct.start(id: a["id"] as! String, name: a["name"] as! String, os: a["os"] as! String,
                    port: a["port"] as! Int, visible: a["visible"] as! Bool)
       r(nil)
-    case "takeShared": r([[String: Any]]())
+    case "takeShared":
+      r(waiting)
+      waiting = []
+    case "copySecret":
+      // Clipboard histories leave out what carries this mark.
+      let p = NSPasteboard.general
+      p.clearContents()
+      p.setString(a["text"] as! String, forType: .string)
+      p.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+      r(nil)
     case "keepAwake":
       awake = max(0, awake + ((a["on"] as! Bool) ? 1 : -1))
       if awake > 0, activity == nil {

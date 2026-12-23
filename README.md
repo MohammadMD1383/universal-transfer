@@ -1,8 +1,9 @@
 # Universal Transfer
 
-Sends text, links, passwords, photos, files, folders, contacts, Wi-Fi networks and
-Android apps between Android, iPhone, Linux, Windows and Mac, over whatever connects
-the two devices. A receiver without the app uses a web page.
+Sends text, links, passwords, logins, photos, voice, files, folders, contacts, places,
+calendar events, Wi-Fi networks and Android apps between Android, iPhone, Linux,
+Windows and Mac, over whatever connects the two devices. A receiver without the app
+uses a web page.
 
 Specification: `../technical_analysis_structured.md` in the project's shared folder.
 
@@ -11,21 +12,28 @@ Specification: `../technical_analysis_structured.md` in the project's shared fol
 | Path | What |
 | --- | --- |
 | `core/` | Transfer engine in plain Dart, no Flutter. Also a command line tool, `core/bin/utransfer.dart`. |
-| `app/lib/` | The app. `model.dart` holds the logic, `ui/` the screens, `platform.dart` the bridge to phone code. |
-| `app/android/app/src/main/kotlin/` | Android: hotspot, NFC, USB, share menu, Downloads, background transfers. |
+| `app/lib/` | The app. `model.dart` holds the logic, `ui/` the screens, `bluetooth.dart` and `bluez_host.dart` Bluetooth, `platform.dart` the bridge to phone code. |
+| `app/android/app/src/main/kotlin/` | Android: hotspot, NFC, USB, share menu, contacts, Downloads, installing apps, background transfers. |
 | `app/ios/Runner/`, `app/macos/Runner/`, `app/apple/` | iPhone and Mac: joining Wi-Fi, NFC reading, direct Apple-to-Apple link. |
 | `.github/workflows/build.yml` | Builds all five systems on GitHub once the project is pushed there. |
 
-Every way to connect is a `ByteChannel` (`core/lib/src/channel.dart`). Encryption,
-the 4-digit code, resume and checksums sit above it, so they are the same on Wi-Fi,
-Bluetooth, NFC and cable. Light and sound are mostly one-way, so they use a
+Every way to connect is a `ByteChannel` (`core/lib/src/channel.dart`). Encryption
+(`session.dart`, Noise XX), the 4-digit code, resume and checksums sit above it, so
+they are the same on Wi-Fi, Bluetooth, NFC and cable. On a network, large files are
+cut into pieces that travel over several encrypted connections at once, each on its
+own processor core (`lanes.dart`). Light and sound are mostly one-way, so they use a
 repeating code that fills gaps (`fountain.dart`) instead.
+
+An iPhone on the cable is reached through the system's own service on computers
+(`usbmux.dart`) and by speaking its protocol directly from an Android phone
+(`usbmux_host.dart`). Android phones use Android's accessory protocol.
 
 ## Set up
 
 1. Flutter 3.50.4 (Dart 3.14).
 2. For Linux: `apt install ninja-build clang cmake libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libavahi-client-dev`.
-   To run: `libusb-1.0-0` for the cable, `network-manager` for hotspots, `pulseaudio-utils` for sound.
+   To run: `libusb-1.0-0` for the cable, `network-manager` for hotspots, `bluez` for Bluetooth, `pulseaudio-utils` for sound.
+   `install.sh` in the built folder adds the app to the menu and to "Open with".
 3. For Android: JDK 17 or later, Android SDK 36, build-tools 36.0.0, NDK 28.2.13676358, CMake 3.22.1.
 4. For Windows: Visual Studio with C++ and `libusb-1.0.dll` beside the program for the cable.
 5. For iPhone and Mac: a Mac with Xcode.
@@ -54,15 +62,17 @@ cd app  && flutter test
 ```
 
 `app/test/light_test.dart` draws real codes, distorts them like a hand-held camera
-and reads them with the app's own scanner. `core/test/sound_test.dart` adds echo,
-noise and clock drift. Bluetooth, NFC and the iPhone cable are tested against
+and reads them with the app's own scanner. `app/test/model_test.dart` runs two whole
+copies of the app against each other on the network. `core/test/sound_test.dart` adds
+echo, noise and clock drift. Bluetooth, NFC and the cables are tested against
 stand-ins, not hardware.
 
 The command line tool is handy for trying two devices:
 
 ```
-dart run core/bin/utransfer.dart receive
-dart run core/bin/utransfer.dart send <file>
+dart run core/bin/utransfer.dart receive [folder] [--yes]
+dart run core/bin/utransfer.dart list
+dart run core/bin/utransfer.dart send <device name or address> <file, folder or text>...
 ```
 
 What works where, and what is still untested: see `STATUS.md`.
