@@ -3,11 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cryptography/dart.dart';
-import 'package:cryptography/cryptography.dart' show Mac, SecretBox, SecretKeyData;
 import 'package:path/path.dart' as p;
 
+import 'chacha.dart';
 import 'items.dart';
+import 'noise.dart' show KeyPairBytes;
 import 'util.dart';
 import 'web_page.dart';
 
@@ -15,9 +15,10 @@ import 'web_page.dart';
 ///
 /// Browsers refuse self-signed certificates, so this is plain HTTP on the local
 /// link. The long random path keeps others out, and text and passwords are
-/// additionally encrypted with a key that only the QR code carries.
+/// additionally encrypted: with a key that only the QR code carries, or, when
+/// the address was typed, with one the page and this device agree on.
 class WebShare {
-  WebShare._(this._server, this.items, this.deviceName, this.uploads);
+  WebShare._(this._server, this.items, this.deviceName, this.uploads, this.allow);
 
   final HttpServer _server;
   final List<SendItem> items;
@@ -25,6 +26,12 @@ class WebShare {
 
   /// Where files sent back are stored. Null turns sending back off.
   final Directory? uploads;
+
+  /// Asked before anything sent back is stored.
+  final Future<bool> Function(String from, List<WebFile> files)? allow;
+  final Set<String> _granted = {};
+  bool _asking = false;
+  final List<Uint8List> _agreed = [];
   final String _token = hex(randomBytes(12));
   final Uint8List _key = randomBytes(32);
 
@@ -45,6 +52,7 @@ class WebShare {
     List<SendItem> items, {
     required String deviceName,
     Directory? uploads,
+    Future<bool> Function(String from, List<WebFile> files)? allow,
     int port = 47880,
   }) async {
     HttpServer s;
@@ -54,7 +62,7 @@ class WebShare {
       s = await HttpServer.bind(InternetAddress.anyIPv4, 0);
     }
     s.serverHeader = null;
-    final w = WebShare._(s, items, deviceName, uploads);
+    final w = WebShare._(s, items, deviceName, uploads, allow);
     s.listen((r) => w._handle(r).catchError((Object _) async {
       try {
         r.response.statusCode = 500;
@@ -121,16 +129,26 @@ class WebShare {
         return _file(q, items[i]);
       case ('GET', 'all.zip'):
         return _zip(r);
+      case ('POST', 'key'):
+        final b = await _small(q, 32);
+        if (b == null || b.length != 32) return end(400);
+        final mine = await KeyPairBytes.generate();
+        final k = webKey(await mine.dh(b));
+        if (_agreed.length >= 50) _agreed.removeAt(0);
+        _agreed.add(k);
+        r.headers.contentType = ContentType.json;
+        r.write(jsonEncode({'p': base64.encode(mine.public), 'd': await _texts(k)}));
+        return r.close();
+      case ('POST', 'ask') when uploads != null:
+        return _ask(q, end);
       case ('PUT', 'up') when uploads != null:
+        if (!_may(q)) return end(403);
         return _upload(q);
       case ('POST', 'text') when uploads != null:
-        final b = BytesBuilder();
-        await for (final c in q) {
-          b.add(c);
-          if (b.length > 1 << 20) return end(413);
-        }
-        final sealed = b.toBytes();
-        final t = await _open(sealed);
+        if (!_may(q)) return end(403);
+        final sealed = await _small(q, 1 << 20);
+        if (sealed == null) return end(413);
+        final t = _open(sealed);
         if (t == null) return end(400);
         final text = utf8.decode(t, allowMalformed: true);
         _emit(WebEvent.received(ReceivedItem(kindForText(text), 'text', t.length, bytes: t)));
@@ -139,35 +157,77 @@ class WebShare {
     return end(404, 'Not found');
   }
 
-  Future<List<Map<String, Object>>> _model() async => [
-    for (final (i, it) in items.indexed)
-      if (it.kind != ItemKind.folder)
-        {
-          'i': i,
-          'k': it.kind.name,
-          'n': it.name,
-          's': formatBytes(it.size),
-          if (it.kind.isInline) 'c': base64.encode(await _seal(await it.readAll())),
-        },
-  ];
-
-  static final _aead = DartChacha20.poly1305Aead();
-  Future<Uint8List> _seal(Uint8List b) async {
-    final n = randomBytes(12);
-    final x = await _aead.encrypt(b, secretKey: SecretKeyData(_key), nonce: n);
-    return concat([n, x.cipherText, x.mac.bytes]);
+  static Future<Uint8List?> _small(HttpRequest q, int max) async {
+    final b = BytesBuilder();
+    await for (final c in q) {
+      b.add(c);
+      if (b.length > max) return null;
+    }
+    return b.toBytes();
   }
 
-  Future<Uint8List?> _open(Uint8List d) async {
-    if (d.length < 28) return null;
+  bool _may(HttpRequest q) => allow == null || _granted.contains(q.uri.queryParameters['g']);
+
+  Future<void> _ask(HttpRequest q, Future<void> Function(int, [String]) end) async {
+    final b = await _small(q, 1 << 18);
+    if (b == null) return end(413);
+    final files = [
+      for (final f in jsonDecode(utf8.decode(b)) as List)
+        (name: safeRelativePath('${(f as Map)['n']}'), size: (f['s'] as num).toInt()),
+    ];
+    if (allow == null) return end(200, '');
+    if (_asking) return end(409); // one question at a time
+    _asking = true;
     try {
-      return Uint8List.fromList(await _aead.decrypt(
-        SecretBox(d.sublist(12, d.length - 16), nonce: d.sublist(0, 12), mac: Mac(d.sublist(d.length - 16))),
-        secretKey: SecretKeyData(_key),
-      ));
-    } catch (_) {
-      return null;
+      if (!await allow!(q.connectionInfo?.remoteAddress.address ?? '', files)) return await end(403);
+    } finally {
+      _asking = false;
     }
+    final g = hex(randomBytes(12));
+    _granted.add(g);
+    await end(200, g);
+  }
+
+  Future<List<Map<String, Object>>> _model() async => [
+    for (final (i, it) in items.indexed)
+      if (it.kind != ItemKind.folder && !it.kind.isInline)
+        {'i': i, 'k': it.kind.name, 'n': it.name, 's': formatBytes(it.size)},
+    ...await _texts(_key),
+  ];
+
+  Future<List<Map<String, Object>>> _texts(Uint8List key) async => [
+    for (final (i, it) in items.indexed)
+      if (it.kind.isInline)
+        {'i': i, 'k': it.kind.name, 'n': it.name, 'c': base64.encode(_seal(key, await it.readAll()))},
+  ];
+
+  /// Turns the shared secret into a key with the one primitive that the page
+  /// has anyway.
+  static Uint8List webKey(Uint8List shared) {
+    final b = Uint8List(48);
+    // An empty keystream block: encrypting zeros gives the stream itself.
+    ChaChaPoly(shared).seal(0, b, 0, 32);
+    return Uint8List.sublistView(b, 0, 32);
+  }
+
+  static Uint8List _seal(Uint8List key, Uint8List b) {
+    final n = randomBytes(12), out = Uint8List(12 + b.length + 16);
+    out
+      ..setAll(0, n)
+      ..setAll(12, b);
+    ChaChaPoly(key).sealWith(n, out, 12, b.length);
+    return out;
+  }
+
+  Uint8List? _open(Uint8List d) {
+    if (d.length < 28) return null;
+    for (final k in [_key, ..._agreed.reversed]) {
+      final b = Uint8List.fromList(Uint8List.sublistView(d, 12));
+      if (ChaChaPoly(k).openWith(Uint8List.sublistView(d, 0, 12), b, 0, b.length - 16)) {
+        return Uint8List.sublistView(b, 0, b.length - 16);
+      }
+    }
+    return null;
   }
 
   static String _disposition(String name) {
@@ -257,6 +317,8 @@ class WebShare {
     await q.response.close();
   }
 }
+
+typedef WebFile = ({String name, int size});
 
 class WebEvent {
   WebEvent.opened(this.text) : kind = 'opened', item = null, done = 0, total = 0;

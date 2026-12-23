@@ -31,6 +31,7 @@ String pinPage(String device, [String? error]) => _shell(
   '<button>Open</button></form>',
 );
 
+/// The page. Text is not in it readably: the script opens it.
 String sharePage(String device, List<Map<String, Object>> items, bool uploads) {
   final files = items.where((i) => !i.containsKey('c')).toList();
   final b = StringBuffer('<h1>${_esc.convert(device)}</h1>');
@@ -71,19 +72,29 @@ m.set(c);new DataView(m.buffer).setUint32(c.length+pad+8,c.length,true);let a=0n
 const o=new Uint8Array(16);for(let i=0;i<16;i++){o[i]=Number(a&255n);a>>=8n}return o}
 function open(k,d){const n=d.slice(0,12),c=d.slice(12,-16),t=d.slice(-16);return mac(k,n,c).every((x,i)=>x===t[i])?xor(k,n,c):null}
 function seal(k,m){const n=new Uint8Array(12);crypto.getRandomValues(n);const c=xor(k,n,m),t=mac(k,n,c),o=new Uint8Array(28+c.length);o.set(n);o.set(c,12);o.set(t,12+c.length);return o}
-const m=/[#&]k=([\w-]+)/.exec(location.hash),K=m?un(m[1]):null;
+// X25519 (RFC 7748), for people who typed the address and so have no key yet.
+function dh(k,u){const P=(1n<<255n)-19n,M=x=>((x%P)+P)%P;let e=num(k)&~7n&(1n<<255n)-1n|1n<<254n,x1=num(u)&(1n<<255n)-1n,x2=1n,z2=0n,x3=x1,z3=1n,s=0n;
+for(let t=254n;t>=0n;t--){const b=e>>t&1n;if(s^b){[x2,x3]=[x3,x2];[z2,z3]=[z3,z2]}s=b;const A=x2+z2,AA=A*A%P,B=M(x2-z2),BB=B*B%P,E=M(AA-BB),C=x3+z3,D=M(x3-z3),F=D*A%P,G=C*B%P;
+x3=(F+G)*(F+G)%P;z3=x1*M(F-G)*M(F-G)%P;x2=AA*BB%P;z2=E*(AA+121665n*E%P)%P}if(s){x2=x3;z2=z3}
+let r=1n,b=z2,n=P-2n;while(n){if(n&1n)r=r*b%P;b=b*b%P;n>>=1n}let o=x2*r%P;const q=new Uint8Array(32);for(let i=0;i<32;i++){q[i]=Number(o&255n);o>>=8n}return q}
+const h=/[#&]k=([\w-]+)/.exec(location.hash);let K=h?un(h[1]):null;
+async function agree(){const a=new Uint8Array(32),n=new Uint8Array(32);crypto.getRandomValues(a);n[0]=9;
+const j=await(await fetch('key',{method:'POST',body:dh(a,n)})).json();K=block(dh(a,un(j.p)),new Uint8Array(12),1).slice(0,32);return j.d}
 async function copy(t){try{await navigator.clipboard.writeText(t)}catch(e){const a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity=0;document.body.append(a);a.select();a.setSelectionRange(0,t.length);document.execCommand('copy');a.remove()}}
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
-if(D.length&&!K)$('t').append(el('div','c','Text and passwords only open from the QR code. Scan it to see them.'));
-if(K)for(const i of D){const p=open(K,un(i.c));const b=el('div','c');if(!p){b.textContent='This text was damaged on the way. Scan the code again.';$('t').append(b);continue}
+function show(D){for(const i of D){const p=open(K,un(i.c));const b=el('div','c');if(!p){b.textContent='This text was damaged on the way. Scan the code again.';$('t').append(b);continue}
 const t=td.decode(p),s=i.k==='secret',pre=el('pre','',s?'••••••••':t),a=el('div','a'),cp=el('button','','Copy');if(s)b.append(el('div','s',i.n));pre.dir='auto';
 cp.onclick=async()=>{await copy(t);cp.textContent='Copied';setTimeout(()=>cp.textContent='Copy',1500)};a.append(cp);
 if(s){const v=el('button','q','Show');v.onclick=()=>{const h=v.textContent==='Show';pre.textContent=h?t:'••••••••';v.textContent=h?'Hide':'Show'};a.append(v)}
 if(i.k==='link'&&/^https?:\/\//i.test(t.trim())){const l=el('a','b','Open');l.href=t.trim();l.rel='noreferrer';a.append(l)}
-b.append(pre,a);$('t').append(b)}
-if($('f'))$('f').onchange=async e=>{for(const f of e.target.files){const r=el('div','s',f.name),p=el('progress');p.max=1;p.value=0;$('u').append(r,p);
-await new Promise(ok=>{const x=new XMLHttpRequest;x.open('PUT','up?name='+encodeURIComponent(f.name));x.upload.onprogress=v=>p.value=v.loaded/v.total;
+b.append(pre,a);$('t').append(b)}}
+if(K)show(D);else agree().then(show).catch(()=>{if(D.length)$('t').append(el('div','c','The text could not be opened. Load this page again.'))});
+async function ask(l){try{const r=await fetch('ask',{method:'POST',body:JSON.stringify(l)});return r.ok?await r.text():null}catch(e){return null}}
+if($('f'))$('f').onchange=async e=>{const all=[...e.target.files];if(!all.length)return;const w=el('div','s','Waiting for the other person to accept');$('u').append(w);
+const g=await ask(all.map(f=>({n:f.name,s:f.size})));if(g==null){w.textContent='Not accepted.';e.target.value='';return}w.remove();for(const f of all){const r=el('div','s',f.name),p=el('progress');p.max=1;p.value=0;$('u').append(r,p);
+await new Promise(ok=>{const x=new XMLHttpRequest;x.open('PUT','up?g='+g+'&name='+encodeURIComponent(f.name));x.upload.onprogress=v=>p.value=v.loaded/v.total;
 x.onloadend=()=>{p.remove();r.textContent=f.name+(x.status===204?': sent':': did not arrive. Try again.');ok()};x.send(f)})}e.target.value=''};
-if($('g')){if(!K)$('tx').remove();else $('g').onclick=async()=>{const t=$('m').value;if(!t)return;let ok=false;try{ok=(await fetch('text',{method:'POST',body:seal(K,te.encode(t))})).ok}catch(e){}
-$('v').textContent=ok?'Sent':'Did not arrive. Try again.';if(ok)$('m').value=''}}
+if($('g'))$('g').onclick=async()=>{const t=$('m').value;if(!t)return;const v=$('v');v.textContent='Waiting for the other person to accept';let ok=false;const b=te.encode(t),g=await ask([{n:'Text',s:b.length}]);if(g==null){v.textContent='Not accepted.';return}
+try{ok=(await fetch('text?g='+g,{method:'POST',body:seal(K,b)})).ok}catch(e){}
+v.textContent=ok?'Sent':'Did not arrive. Try again.';if(ok)$('m').value=''}
 ''';

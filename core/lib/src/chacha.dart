@@ -21,6 +21,27 @@ class ChaChaPoly {
   /// Encrypts [length] bytes of [b] from [from] and writes the tag after them.
   void seal(int nonce, Uint8List b, int from, int length, {List<int> ad = const []}) {
     _nonce(nonce);
+    _seal(b, from, length, ad);
+  }
+
+  /// The same with a 12-byte nonce.
+  void sealWith(Uint8List nonce, Uint8List b, int from, int length) {
+    _nonce12(nonce);
+    _seal(b, from, length, const []);
+  }
+
+  bool openWith(Uint8List nonce, Uint8List b, int from, int length) {
+    _nonce12(nonce);
+    return _open(b, from, length, const []);
+  }
+
+  void _nonce12(Uint8List n) {
+    for (var i = 0; i < 3; i++) {
+      _n[i] = ByteData.sublistView(n).getUint32(i * 4, Endian.little);
+    }
+  }
+
+  void _seal(Uint8List b, int from, int length, List<int> ad) {
     _xor(b, from, length);
     _mac(b, from, length, ad);
     b.setRange(from + length, from + length + 16, _tag);
@@ -29,6 +50,10 @@ class ChaChaPoly {
   /// Decrypts in place. False means the data was altered: do not use it.
   bool open(int nonce, Uint8List b, int from, int length, {List<int> ad = const []}) {
     _nonce(nonce);
+    return _open(b, from, length, ad);
+  }
+
+  bool _open(Uint8List b, int from, int length, List<int> ad) {
     _mac(b, from, length, ad);
     var d = 0;
     for (var i = 0; i < 16; i++) {
