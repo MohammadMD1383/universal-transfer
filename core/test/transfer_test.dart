@@ -319,8 +319,26 @@ void main() {
     await a.stop();
   });
 
+  test('devices also find each other over Bonjour', () async {
+    final found = Completer<(Map<String, String>, int, List<String>)>();
+    Mdns m(String id, bool show, void Function(Map<String, String>, int, List<String>) f) => Mdns(
+        type: '_utransfer._tcp', name: 'Dev. $id', host: 'ut-$id', port: 4321, mdnsPort: 47990,
+        txt: {'id': id, 'n': 'سلام'}, advertise: show, onFound: f);
+    final a = m('aa', true, (_, _, _) {});
+    final b = m('bb', false, (t, p, ips) {
+      if (!found.isCompleted) found.complete((t, p, ips));
+    });
+    await a.start();
+    await b.start();
+    final (t, p, ips) = await found.future.timeout(const Duration(seconds: 5));
+    expect((t['id'], t['n'], p), ('aa', 'سلام', 4321));
+    expect(ips, isNotEmpty);
+    await a.stop();
+    await b.stop();
+  });
+
   test('tickets survive the round trip, and Wi-Fi codes are standard', () {
-    final t = Ticket(name: "Jimmy's phone", addresses: ['192.168.43.1', '10.0.0.7'], port: 47800,
+    final t = Ticket(name: "Jimmy's phone", addresses: ['192.168.43.1', '10.0.0.7', 'fe80::1c2:33ff:fe44:5566'], port: 47800,
         publicKey: noise(32), token: noise(16), ssid: 'a;b', passphrase: r'p\"q');
     for (final u in [t.toUri(), t.toUri(webBase: 'http://192.168.43.1:47880/abc/', webKey: 'zz')]) {
       final r = Ticket.tryParse(u)!;

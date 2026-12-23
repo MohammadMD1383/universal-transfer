@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'util.dart';
@@ -57,6 +58,13 @@ class Ticket {
       str(ssid!);
       str(passphrase ?? '');
     }
+    // At the end, where versions without IPv6 do not look.
+    final v6 = [
+      for (final a in addresses)
+        if (InternetAddress.tryParse(a) case final x? when x.type == InternetAddressType.IPv6) x.rawAddress,
+    ].take(3).toList();
+    b.addByte(v6.length);
+    v6.forEach(b.add);
     return b.toBytes();
   }
 
@@ -72,14 +80,20 @@ class Ticket {
       final name = str();
       final n = take(1)[0];
       final ips = [for (var i = 0; i < n; i++) take(4).join('.')];
+      final ssid = flags & 2 != 0 ? str() : null, pass = flags & 2 != 0 ? str() : null;
+      if (o < d.length) {
+        for (var k = take(1)[0]; k > 0; k--) {
+          ips.add(InternetAddress.fromRawAddress(take(16)).address);
+        }
+      }
       return Ticket(
         name: name,
         addresses: ips,
         port: pt[0] << 8 | pt[1],
         publicKey: pub,
         token: token,
-        ssid: flags & 2 != 0 ? str() : null,
-        passphrase: flags & 2 != 0 ? str() : null,
+        ssid: ssid,
+        passphrase: pass,
         senderShows: flags & 1 != 0,
       );
     } on RangeError {
