@@ -69,7 +69,7 @@ class MainActivity : FlutterActivity() {
     inner class Reply(private val r: MethodChannel.Result) {
         private var used = false
 
-        fun ok(v: Any? = null) = once { r.success(v) }
+        fun ok(v: Any? = null) = once { r.success(v.takeIf { it !is Unit }) }
 
         fun fail(e: Throwable) = once {
             r.error("failed", (e as? Shown)?.message ?: e.message ?: e.javaClass.simpleName, null)
@@ -87,7 +87,7 @@ class MainActivity : FlutterActivity() {
         /** Runs slow work off the main thread. */
         fun later(f: () -> Any?) = io.execute {
             try {
-                ok(f().takeIf { it !is Unit })
+                ok(f())
             } catch (e: Throwable) {
                 fail(e)
             }
@@ -130,7 +130,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun caps(): Map<String, Boolean> {
+    private fun caps(): Map<String, Any> {
         val p = packageManager
         val nfcOn = NfcAdapter.getDefaultAdapter(this) != null
         return mapOf(
@@ -140,6 +140,7 @@ class MainActivity : FlutterActivity() {
             "nfcCard" to (nfcOn && p.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)),
             "usb" to (p.hasSystemFeature(PackageManager.FEATURE_USB_ACCESSORY) || p.hasSystemFeature(PackageManager.FEATURE_USB_HOST)),
             "apps" to true,
+            "model" to Build.MODEL,
         )
     }
 

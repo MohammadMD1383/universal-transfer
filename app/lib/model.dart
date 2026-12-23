@@ -96,10 +96,11 @@ class AppModel extends ChangeNotifier {
     try {
       j = jsonDecode(await _settings.readAsString()) as Map<String, dynamic>;
     } catch (_) {}
+    if (network) caps = await Native.caps();
     final seed = j['key'] is String ? unhex(j['key'] as String) : randomBytes(32);
     me = LocalIdentity(
       keys: await KeyPairBytes.generate(seed),
-      device: DeviceInfo(j['name'] as String? ?? _defaultName(), Platform.operatingSystem),
+      device: DeviceInfo(j['name'] as String? ?? caps.model ?? _defaultName(), Platform.operatingSystem),
       trusted: {...(j['trusted'] as List? ?? []).cast<String>()},
     );
     trustedNames.addAll((j['names'] as Map? ?? {}).cast<String, String>());
@@ -113,7 +114,6 @@ class AppModel extends ChangeNotifier {
             : await _defaultFolder());
     await _save();
     if (!network) return;
-    caps = await Native.caps();
     try {
       _tls = await compute((_) => _makeTlsPem(), null).then((x) => TlsIdentity.fromPem(x.$1, x.$2));
       _server = await LanServer.bind(_tls, (ch) => _incoming(ch));

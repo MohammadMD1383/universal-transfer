@@ -17,6 +17,9 @@ class NativeCaps {
   bool get usb => _b('usb');
   bool get appleP2p => _b('appleP2p');
   bool get apps => _b('apps');
+
+  /// Such as "Pixel 9", so that two phones do not carry the same name.
+  String? get model => _m['model'] as String?;
 }
 
 /// The one bridge to Kotlin (MainActivity.kt) and Swift (AppDelegate.swift).

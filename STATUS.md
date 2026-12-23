@@ -3,6 +3,7 @@
 ## Tested by running it
 
 - Two copies of the Linux app: finding each other, comparing the 4-digit code, sending and receiving text.
+- Android app on an emulator (Android 14): starts, receives a 5 MB file and text from Linux with the file identical, saves to Downloads, takes text from the share menu, and creates its temporary Wi-Fi network when there is none.
 - Browser page in Chrome at phone size: opened from the on-screen code, text and password decrypted in the page, a 3 MB file sent back.
 - Sound between two Linux copies through a virtual speaker and microphone.
 - Moving codes: drawn, tilted, blurred, given noise, then read by the app's scanner. Also face to face, both directions.
@@ -15,7 +16,7 @@ Bluetooth packets (with losses), NFC exchange, iPhone cable, sound with echo and
 
 ## Needs real devices
 
-- Android: hotspot, joining it, NFC in both roles, Bluetooth, USB cable, camera, microphone, background transfers.
+- Android: a second device joining the temporary network, NFC in both roles, Bluetooth, USB cable, camera, microphone, transfers with the screen off.
 - iPhone and Mac: everything. The Swift code has only had a syntax check. It has never been compiled, because that needs a Mac.
 - Windows: everything. The app has never been compiled there, because that needs Windows.
 - Linux: hotspot, Bluetooth, cable and camera.
