@@ -83,9 +83,11 @@ const j=await(await fetch('key',{method:'POST',body:dh(a,n)})).json();K=block(dh
 async function copy(t){try{await navigator.clipboard.writeText(t)}catch(e){const a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity=0;document.body.append(a);a.select();a.setSelectionRange(0,t.length);document.execCommand('copy');a.remove()}}
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 function show(D){for(const i of D){const p=open(K,un(i.c));const b=el('div','c');if(!p){b.textContent='This text was damaged on the way. Scan the code again.';$('t').append(b);continue}
-const t=td.decode(p),s=i.k==='secret',pre=el('pre','',s?'••••••••':t),a=el('div','a'),cp=el('button','','Copy');if(s)b.append(el('div','s',i.n));pre.dir='auto';
+let t=td.decode(p);const lg=i.k==='login'?JSON.parse(t):null,s=i.k==='secret'||!!lg||i.k==='wifi';if(lg)t=lg.password;const pre=el('pre','',s?'••••••••':t),a=el('div','a'),cp=el('button','','Copy');if(s)b.append(el('div','s',i.n));if(lg&&lg.user){const u=el('div','r'),x=el('button','q','Copy user name');u.append(el('div','n',lg.user),x);x.onclick=()=>copy(lg.user);b.append(u)}pre.dir='auto';
 cp.onclick=async()=>{await copy(t);cp.textContent='Copied';setTimeout(()=>cp.textContent='Copy',1500)};a.append(cp);
 if(s){const v=el('button','q','Show');v.onclick=()=>{const h=v.textContent==='Show';pre.textContent=h?t:'••••••••';v.textContent=h?'Hide':'Show'};a.append(v)}
+if(i.k==='location'){const g=/^geo:(-?[\d.]+),(-?[\d.]+)/i.exec(t);if(g){const l=el('a','b','Open in maps');l.href='https://www.openstreetmap.org/?mlat='+g[1]+'&mlon='+g[2]+'#map=16/'+g[1]+'/'+g[2];l.rel='noreferrer';a.append(l)}}
+if(i.k==='event'||i.k==='contact'){const l=el('a','b',i.k==='event'?'Add to calendar':'Save contact');l.href=URL.createObjectURL(new Blob([p],{type:i.k==='event'?'text/calendar':'text/vcard'}));l.download=i.k==='event'?'event.ics':'contact.vcf';a.append(l)}
 if(i.k==='link'&&/^https?:\/\//i.test(t.trim())){const l=el('a','b','Open');l.href=t.trim();l.rel='noreferrer';a.append(l)}
 b.append(pre,a);$('t').append(b)}}
 if(K)show(D);else agree().then(show).catch(()=>{if(D.length)$('t').append(el('div','c','The text could not be opened. Load this page again.'))});

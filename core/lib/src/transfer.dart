@@ -64,7 +64,7 @@ class Offer {
   final ({Uint8List salt, int count, List<int>? ports})? lanes;
   final List<ItemInfo> items;
   int get totalBytes => items.fold(0, (a, b) => a + b.size);
-  bool get hasSecret => items.any((i) => i.kind == ItemKind.secret);
+  bool get hasSecret => items.any((i) => i.kind.isSecret);
 }
 
 typedef OnProgress = void Function(TransferProgress p);

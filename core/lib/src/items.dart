@@ -11,8 +11,10 @@ enum ItemKind {
   text,
   link,
   secret,
+  login,
   contact,
   wifi,
+  event,
   location,
   image,
   video,
@@ -23,6 +25,74 @@ enum ItemKind {
 
   /// Shown on screen with a Copy button instead of being saved as a file.
   bool get isInline => index <= location.index;
+
+  /// Never shown, spoken or previewed before the person asks for it.
+  bool get isSecret => this == secret || this == login || this == wifi;
+}
+
+/// A user name and password together, so that neither has to be typed.
+class Login {
+  const Login({this.site = '', this.user = '', required this.password});
+  final String site, user, password;
+  String get text => jsonEncode({'site': site, 'user': user, 'password': password});
+  static Login? parse(String s) {
+    try {
+      final j = jsonDecode(s) as Map<String, dynamic>;
+      return Login(site: '${j['site'] ?? ''}', user: '${j['user'] ?? ''}', password: j['password'] as String);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// One appointment in the format that every calendar opens (RFC 5545).
+String calendarEvent({required String title, required DateTime start, required DateTime end, String place = '', String notes = ''}) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  String at(DateTime t) {
+    final u = t.toUtc();
+    return '${u.year.toString().padLeft(4, '0')}${two(u.month)}${two(u.day)}T${two(u.hour)}${two(u.minute)}${two(u.second)}Z';
+  }
+
+  String e(String s) => s.replaceAllMapped(RegExp(r'[\\;,]'), (m) => '\\${m[0]}').replaceAll(RegExp(r'\r?\n'), r'\n');
+  return [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Universal Transfer//EN', 'BEGIN:VEVENT',
+    'UID:${hex(randomBytes(12))}@universal-transfer', 'DTSTAMP:${at(DateTime.now())}',
+    'DTSTART:${at(start)}', 'DTEND:${at(end)}', 'SUMMARY:${e(title)}',
+    if (place.isNotEmpty) 'LOCATION:${e(place)}',
+    if (notes.isNotEmpty) 'DESCRIPTION:${e(notes)}',
+    'END:VEVENT', 'END:VCALENDAR', '',
+  ].join('\r\n');
+}
+
+/// Title and start of a received appointment, for showing it.
+({String title, DateTime? start, String place}) readEvent(String ics) {
+  String? field(String k) => RegExp('^$k[^:\\r\\n]*:(.*)\$', multiLine: true).firstMatch(ics.replaceAll(RegExp(r'\r?\n[ \t]'), ''))?[1]?.trim();
+  String plain(String? s) => (s ?? '').replaceAll(r'\n', '\n').replaceAllMapped(RegExp(r'\\(.)'), (m) => m[1]!);
+  DateTime? start;
+  if (RegExp(r'^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)(Z?))?$').firstMatch(field('DTSTART') ?? '') case final m?) {
+    final v = [for (var i = 1; i <= 6; i++) int.parse(m[i] ?? '0')];
+    start = m[7] == 'Z' ? DateTime.utc(v[0], v[1], v[2], v[3], v[4], v[5]).toLocal() : DateTime(v[0], v[1], v[2], v[3], v[4], v[5]);
+  }
+  return (title: plain(field('SUMMARY')), start: start, place: plain(field('LOCATION')));
+}
+
+/// A place as `geo:latitude,longitude?q=label`, which phones understand.
+String geoUri(double lat, double lon, [String label = '']) {
+  final at = '${lat.toStringAsFixed(6)},${lon.toStringAsFixed(6)}';
+  return 'geo:$at${label.isEmpty ? '' : '?q=$at(${Uri.encodeComponent(label)})'}';
+}
+
+({double lat, double lon, String label})? readGeo(String s) {
+  final m = RegExp(r'^geo:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)', caseSensitive: false).firstMatch(s.trim());
+  if (m == null) return null;
+  final lat = double.parse(m[1]!), lon = double.parse(m[2]!);
+  if (lat.abs() > 90 || lon.abs() > 180) return null;
+  final q = RegExp(r'\((.*)\)\s*$').firstMatch(s)?[1] ?? '';
+  try {
+    return (lat: lat, lon: lon, label: Uri.decodeComponent(q));
+  } catch (_) {
+    return (lat: lat, lon: lon, label: q);
+  }
 }
 
 ItemKind kindForFile(String name) {
@@ -34,7 +104,7 @@ ItemKind kindForFile(String name) {
       return ItemKind.video;
     case '.mp3' || '.m4a' || '.wav' || '.flac' || '.ogg' || '.opus' || '.aac':
       return ItemKind.audio;
-    case '.apk':
+    case '.apk' || '.apks':
       return ItemKind.app;
     default:
       return ItemKind.file;
@@ -50,6 +120,7 @@ ItemKind kindForText(String t) {
     return ItemKind.location;
   }
   if (s.startsWith('BEGIN:VCARD')) return ItemKind.contact;
+  if (s.startsWith('BEGIN:VCALENDAR')) return ItemKind.event;
   if (s.startsWith('WIFI:')) return ItemKind.wifi;
   return ItemKind.text;
 }
@@ -87,7 +158,7 @@ class SendItem {
       b,
       kind: k,
       name: title ?? k.name,
-      preview: k == ItemKind.secret || k == ItemKind.wifi
+      preview: k.isSecret || k == ItemKind.event || k == ItemKind.contact
           ? null
           : String.fromCharCodes(text.runes.take(200)).replaceAll(RegExp(r'\s+'), ' ').trim(),
     );

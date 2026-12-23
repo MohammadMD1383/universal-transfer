@@ -44,16 +44,27 @@ class Agreement {
 /// Both devices say whether they have something to send, so it does not matter
 /// which of them opened the connection. With [fast] on both sides the
 /// conversation then moves to Wi-Fi when that is possible, or stays put.
+///
+/// The one who connected speaks first and says [via] what, such as a cable.
+/// The other can let that decide what it sends, with [sendFor].
 Future<Agreement> agree(
   SecureSession s,
   LocalIdentity me, {
-  required bool send,
+  bool send = false,
+  bool Function(String via)? sendFor,
+  String via = '',
   FastPath? fast,
   void Function(String)? onStatus,
 }) async {
+  Map<String, dynamic>? first;
+  if (!s.initiator) {
+    first = await s.readJson();
+    if (sendFor != null) send = sendFor('${first['via'] ?? ''}');
+  }
   await s.sendJson({
     't': 'intent',
     'send': send,
+    'via': via,
     if (fast != null) ...{
       'ips': await fast.addresses(),
       'port': fast.port,
@@ -62,7 +73,7 @@ Future<Agreement> agree(
       'join': fast.joinWifi != null,
     },
   });
-  final p = await s.readJson();
+  final p = first ?? await s.readJson();
   if (p['t'] != 'intent') throw const HandshakeFailed('Unexpected answer');
   Agreement on(SecureSession x) {
     // The one-time token came over [s], so the new link is only as trustworthy

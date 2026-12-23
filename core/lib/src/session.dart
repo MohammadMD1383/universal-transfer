@@ -56,6 +56,10 @@ class SecureSession {
   /// Four digits that are equal on both screens unless someone is in between.
   late String code;
 
+  /// The same on both sides unless someone is in between, for checking by
+  /// machine: shown as a QR code or passed on by a touch.
+  late Uint8List proof;
+
   /// Each side has proof of the other's identity, so no code check is needed.
   late bool verified;
   String get peerId => hex(peerKey);
@@ -183,6 +187,7 @@ class SecureSession {
     final d = sha256([...utf8.encode('ut-code'), ...n.handshakeHash, ...ni, ...nr]);
     final v = ByteData.sublistView(d).getUint32(0) % 10000;
     s.code = v.toString().padLeft(4, '0');
+    s.proof = Uint8List.sublistView(sha256([...utf8.encode('ut-proof'), ...d]), 0, 16);
     String clean(Object? x) {
       final t = '$x'.replaceAll(RegExp(r'[\x00-\x1f\u202a-\u202e\u2066-\u2069]'), ' ');
       return t.length > 60 ? t.substring(0, 60) : t;
@@ -229,6 +234,9 @@ class SecureSession {
     }
     return (FrameType.values[b[0]], Uint8List.sublistView(b, 1));
   }
+
+  /// The text of the QR code that proves this session to the other device.
+  String get proofText => 'utransfer://v#${base64Url.encode(proof).replaceAll('=', '')}';
 
   /// A key only these two devices know, different for every [salt].
   Uint8List secret(Uint8List salt) => noiseHkdf(_export, salt, 1).first;

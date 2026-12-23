@@ -90,7 +90,7 @@ class WebShare {
       ..set(
         'Content-Security-Policy',
         "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-            "img-src 'self'; media-src 'self'; connect-src 'self'; form-action 'self'; "
+            "img-src 'self' blob:; media-src 'self'; connect-src 'self'; form-action 'self'; "
             "base-uri 'none'; frame-ancestors 'none'",
       );
     Future<void> end(int code, [String text = '']) async {
