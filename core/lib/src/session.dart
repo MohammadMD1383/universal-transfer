@@ -25,7 +25,7 @@ class LocalIdentity {
   String get id => hex(keys.public);
 }
 
-enum FrameType { control, data }
+enum FrameType { control, data, alive }
 
 /// How the QR code that proves a session starts.
 const proofPrefix = 'utransfer://v#';
@@ -43,7 +43,24 @@ class SecureSession {
     this.peerKey,
     this.usedTicket,
     this._export,
-  );
+  ) {
+    // A device that walks out of range says no goodbye, and the system can
+    // take many minutes to notice. So both sides show that they are there.
+    _pulse = Timer.periodic(beat, (_) {
+      if (_reader.quiet > silence) {
+        _reader.end(ChannelClosed('The other device went silent'));
+      } else {
+        send(FrameType.alive, const []).ignore();
+      }
+    });
+    _reader.ended.then((_) => _pulse.cancel());
+  }
+
+  static const beat = Duration(seconds: 4), silence = Duration(seconds: 16);
+  late final Timer _pulse;
+
+  /// Completes when the other device has hung up or gone silent.
+  Future<void> get ended => _reader.ended;
 
   final ByteChannel channel;
   final ChannelReader _reader;
@@ -221,13 +238,21 @@ class SecureSession {
         o += p.length;
       }
       _tx.sealFrame(b, 4);
-      await channel.write(b);
+      // A silent device leaves a write waiting for ever.
+      await Future.any([channel.write(b), _reader.ended.then((_) => throw ChannelClosed())]);
     });
     _lock = run.catchError((_) {});
     return run;
   }
 
   Future<Frame> read() async {
+    while (true) {
+      final f = await _next();
+      if (f.$1 != FrameType.alive) return f;
+    }
+  }
+
+  Future<Frame> _next() async {
     final len = ByteData.sublistView(await _reader.read(4)).getUint32(0);
     if (len < 1 || len > _maxFrame) throw const HandshakeFailed('Bad frame size');
     // A copy of its own, because it is decrypted in place.
@@ -254,7 +279,7 @@ class SecureSession {
   }
 
   Future<void> close() async {
-    await _lock;
+    await _lock.timeout(const Duration(seconds: 2), onTimeout: () {});
     await channel.close();
     await _reader.cancel();
   }

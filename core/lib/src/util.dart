@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -137,7 +138,7 @@ String safeRelativePath(String raw) {
   final parts = <String>[];
   for (var p in raw.replaceAll('\\', '/').split('/')) {
     p = p.replaceAll(RegExp(r'[\x00-\x1f\x7f<>:"|?*\u202a-\u202e\u2066-\u2069]'), '_');
-    p = p.replaceAll(RegExp(r'[. ]+$'), '').trimLeft();
+    p = p.replaceAll(RegExp(r'[. ]+$'), '').trimLeft().replaceAll(RegExp(r'[. ]+$'), '');
     if (p.isEmpty) continue; // also drops '.' and '..'
     if (RegExp(
       r'^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$',
@@ -145,14 +146,26 @@ String safeRelativePath(String raw) {
     ).hasMatch(p)) {
       p = '_$p';
     }
-    if (p.length > 180) {
-      final dot = p.lastIndexOf('.');
-      final ext = dot > 0 && p.length - dot <= 12 ? p.substring(dot) : '';
-      p = p.substring(0, 180 - ext.length) + ext;
-    }
-    parts.add(p);
+    parts.add(_fitName(p));
   }
   return parts.isEmpty ? 'file' : parts.join('/');
+}
+
+/// File systems count bytes, not letters: 255 of them, and a Persian letter
+/// takes two. Leaves room for a number behind the name.
+String _fitName(String s) {
+  const most = 200;
+  if (utf8.encode(s).length <= most) return s;
+  final dot = s.lastIndexOf('.');
+  final ext = dot > 0 && utf8.encode(s.substring(dot)).length <= 16 ? s.substring(dot) : '';
+  final out = StringBuffer();
+  var left = most - utf8.encode(ext).length;
+  for (final r in s.substring(0, s.length - ext.length).runes) {
+    final c = String.fromCharCode(r);
+    if ((left -= utf8.encode(c).length) < 0) break;
+    out.write(c);
+  }
+  return '${out.toString().replaceAll(RegExp(r'[. ]+$'), '')}$ext';
 }
 
 String formatBytes(num n) {

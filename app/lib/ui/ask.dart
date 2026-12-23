@@ -16,15 +16,31 @@ class DialogAsker implements Asker {
   final GlobalKey<NavigatorState> nav;
   final AppModel m;
 
+  /// Requests from others come one at a time. A second one popping up under a
+  /// finger that is about to press Accept would be accepted unread.
+  Future<void> _turn = Future.value();
+  int _waiting = 0;
+
+  Future<bool> _inTurn(WidgetBuilder b, {bool Function()? gone}) {
+    if (_waiting >= 5) return Future.value(false); // somebody is flooding us
+    _waiting++;
+    final r = _turn.then<bool>((_) => gone?.call() ?? false ? Future.value(false) : _ask(b)).whenComplete(() => _waiting--);
+    _turn = r.then((_) {}, onError: (_) {});
+    return r;
+  }
+
   @override
-  Future<bool> accept(Future<Offer> offer, SecureSession s, {required bool showCode}) =>
-      _ask((c) => _AcceptDialog(m, offer, s, showCode));
+  Future<bool> accept(Future<Offer> offer, SecureSession s, {required bool showCode}) {
+    var gone = false;
+    s.ended.then((_) => gone = true);
+    return _inTurn((c) => _AcceptDialog(m, offer, s, showCode), gone: () => gone);
+  }
 
   @override
   Future<bool> sameDevice(SecureSession s) => _ask((c) => _SameDialog(m, s));
 
   @override
-  Future<bool> acceptWeb(String from, List<WebFile> files) => _ask((c) => AlertDialog(
+  Future<bool> acceptWeb(String from, List<WebFile> files) => _inTurn((c) => AlertDialog(
         title: Text('A browser wants to send ${files.length == 1 ? 'a file' : '${files.length} files'}'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           for (final f in files.take(5))
@@ -48,6 +64,22 @@ mixin _Touchable<T extends StatefulWidget> on State<T> {
   AppModel get m;
   SecureSession get s;
   void touched(bool same);
+
+  /// Answers this question and no other, whatever is on top of it.
+  void answer(bool yes) {
+    final r = ModalRoute.of(context);
+    if (!mounted || r == null || !r.isActive) return;
+    r.isCurrent ? Navigator.pop(context, yes) : Navigator.of(context).removeRoute(r, yes);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // The other person cancelled or walked away: nothing left to ask.
+    s.ended.then((_) {
+      if (mounted) answer(false);
+    });
+  }
 
   void waitForTouch() {
     if (!m.caps.nfcCard || s.channel.label == 'NFC') return;
@@ -92,16 +124,16 @@ class _AcceptDialogState extends State<_AcceptDialog> with _Touchable {
     if (widget.showCode) waitForTouch();
     widget.offer.then((x) {
       if (!mounted) return;
-      if (agreed) return Navigator.pop(context, true);
+      if (agreed) return answer(true);
       setState(() => o = x);
     }, onError: (_) {
-      if (mounted) Navigator.pop(context, true); // The caller sees the error itself.
+      if (mounted) answer(true); // The caller sees the error itself.
     });
   }
 
   @override
   void touched(bool same) {
-    if (!same) return Navigator.pop(context, false);
+    if (!same) return answer(false);
     HapticFeedback.mediumImpact();
     setState(() => proven = true);
   }
@@ -191,7 +223,7 @@ class _SameDialogState extends State<_SameDialog> with _Touchable {
   @override
   void touched(bool same) {
     HapticFeedback.mediumImpact();
-    same ? Navigator.pop(context, true) : _wrong();
+    same ? answer(true) : _wrong();
   }
 
   void _wrong() => setState(() {
@@ -203,7 +235,7 @@ class _SameDialogState extends State<_SameDialog> with _Touchable {
     if (!mounted) return;
     final same = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => ProofScanPage(s)));
     if (!mounted || same == null) return;
-    same ? Navigator.pop(context, true) : _wrong();
+    same ? answer(true) : _wrong();
   }
 
   Future<void> _tap() async {

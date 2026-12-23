@@ -69,7 +69,9 @@ class ShellState extends State<Shell> {
           _over = false;
           _i = 0;
         });
-        m.addPaths(d.files.map((f) => f.path));
+        m.addPaths(d.files.map((f) => f.path)).catchError((Object e) {
+          if (context.mounted) toast(context, AppModel.readable(e));
+        });
       },
       child: Stack(children: [
         Scaffold(

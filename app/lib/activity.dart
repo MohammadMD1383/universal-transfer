@@ -39,6 +39,9 @@ class Activity extends ChangeNotifier {
   /// Which transfer from which device, so that one that continues later does
   /// not become a second row.
   String? key;
+
+  /// To which device and which transfer, when this side started it.
+  (String, String?)? to;
   final CancelToken cancel = CancelToken();
   final DateTime started;
   bool get active => state.index < TransferState.done.index;

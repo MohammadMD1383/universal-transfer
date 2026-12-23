@@ -179,6 +179,9 @@ class SendItem {
 
   static Future<SendItem> file(File f, {String? name}) async {
     final st = await f.stat();
+    if (st.type == FileSystemEntityType.notFound) {
+      throw FileSystemException('"${p.basename(f.path)}" is no longer there', f.path);
+    }
     final n = name ?? p.basename(f.path);
     return SendItem(
       kind: kindForFile(n),
@@ -235,6 +238,10 @@ class SendItem {
     final st = await File(localPath!).stat();
     return st.size != size || (modified != null && st.modified != modified);
   }
+
+  /// The same file as it is on disk now. It may have been edited after it was
+  /// picked, which is no reason to refuse to send it.
+  Future<SendItem> refreshed() async => await changed() ? file(File(localPath!), name: name) : this;
 
   Future<Uint8List> readAll() async {
     final b = BytesBuilder();

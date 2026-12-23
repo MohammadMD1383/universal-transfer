@@ -52,7 +52,12 @@ class Native {
   static Future<String?> export(String path, String name) =>
       Platform.isAndroid ? call<String>('export', {'path': path, 'name': name}) : Future.value();
 
+  static int _awake = 0;
+
+  /// Called in pairs. The phone may sleep once the last transfer has ended.
   static Future<void> keepAwake(bool on, [String text = '']) async {
+    _awake += on ? 1 : -1;
+    if (!on && _awake > 0) return;
     try {
       await call<void>('keepAwake', {'on': on, 'text': text});
     } catch (_) {}

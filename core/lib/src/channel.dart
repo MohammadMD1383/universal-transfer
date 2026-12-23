@@ -41,11 +41,12 @@ class ChannelReader {
         if (d.isEmpty) return;
         _chunks.add(d);
         _have += d.length;
+        _quiet.reset();
         if (_have > 4 << 20 && !_sub.isPaused) _sub.pause();
         _wake();
       },
-      onError: (Object e) => _end(e),
-      onDone: () => _end(ChannelClosed()),
+      onError: (Object e) => end(e),
+      onDone: () => end(ChannelClosed()),
     );
   }
 
@@ -54,9 +55,19 @@ class ChannelReader {
   int _head = 0, _have = 0;
   Object? _error;
   Completer<void>? _waiter;
+  final Stopwatch _quiet = Stopwatch()..start();
+  final Completer<void> _ended = Completer();
 
-  void _end(Object e) {
+  /// How long nothing has come in. Data nobody has read yet counts as life.
+  Duration get quiet => _have > 0 ? Duration.zero : _quiet.elapsed;
+
+  /// Completes when nothing more will come.
+  Future<void> get ended => _ended.future;
+
+  /// Gives up on the link. Whoever is reading gets [e].
+  void end(Object e) {
     _error ??= e;
+    if (!_ended.isCompleted) _ended.complete();
     _wake();
   }
 
@@ -73,6 +84,7 @@ class ChannelReader {
       await (_waiter = Completer<void>()).future;
     }
     _have -= n;
+    _quiet.reset();
     if (_have < 1 << 20 && _sub.isPaused) _sub.resume();
     final first = _chunks.isEmpty ? Uint8List(0) : _chunks.first;
     if (first.length - _head >= n && n > 0) {
@@ -102,7 +114,7 @@ class ChannelReader {
   }
 
   Future<void> cancel() async {
-    _end(ChannelClosed());
+    end(ChannelClosed());
     await _sub.cancel();
   }
 }

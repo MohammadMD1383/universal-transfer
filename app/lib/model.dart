@@ -127,7 +127,7 @@ class AppModel extends ChangeNotifier {
     try {
       await addPaths(opened);
     } catch (e) {
-      debugPrint('opened with: $e');
+      startError = readable(e);
     }
     if (!network) return;
     try {
@@ -410,17 +410,36 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Adds what can be read, then says what could not.
   Future<void> addPaths(Iterable<String> paths) async {
+    Object? problem;
     for (final x in paths) {
-      add(await SendItem.path(x));
+      try {
+        add(await SendItem.path(x));
+      } catch (e) {
+        problem ??= e;
+      }
     }
+    if (problem != null) throw problem;
+  }
+
+  /// Files may have been edited since they were picked.
+  Future<List<SendItem>> _refreshed(List<SendItem> items) async {
+    final out = <SendItem>[];
+    for (final i in items) {
+      final now = await i.refreshed();
+      out.add(now);
+      final at = tray.indexOf(i);
+      if (at >= 0) tray[at] = now;
+    }
+    return out;
   }
 
   void addShared(List<Object?> items) {
     for (final m in items.cast<Map<Object?, Object?>>()) {
       final t = m['text'] as String?;
       if (m['path'] case final String path) {
-        addPaths([path]);
+        addPaths([path]).catchError((Object e) => debugPrint('shared: $e'));
         continue;
       }
       add([t != null ? SendItem.text(t) : Native.contentItem(m)]);
@@ -526,6 +545,7 @@ class AppModel extends ChangeNotifier {
   /// something to move. Says whether there was. Throws when it breaks.
   Future<bool> _talk(SecureSession s, List<SendItem> items, Activity a, {String via = '', bool fast = false}) async {
     Offering? from;
+    _talking.add(s);
     try {
       final g = await agree(
         s,
@@ -564,6 +584,7 @@ class AppModel extends ChangeNotifier {
       await g.session.close();
       return g.iSend || g.peerSends;
     } finally {
+      _talking.remove(s);
       if (fast) unawaited(stopWifi());
     }
   }
@@ -738,7 +759,11 @@ class AppModel extends ChangeNotifier {
       ..via = s.channel.host == null && a.via.isNotEmpty ? a.via : s.channel.label;
     if (confirm != Confirm.none && !s.verified && !_confirmed.contains(s.peerId)) {
       a.set(TransferState.waiting, 'Check that it is ${s.peer.name}');
-      if (!await asker.sameDevice(s)) throw const TransferStopped('Not confirmed, so nothing was sent');
+      var gone = false;
+      unawaited(s.ended.then((_) => gone = true));
+      if (!await asker.sameDevice(s)) {
+        throw TransferStopped(gone ? 'The other device ended the connection' : 'Not confirmed, so nothing was sent');
+      }
       await _trust(s);
     }
     a.set(TransferState.waiting, 'Waiting for ${s.peer.name} to accept');
@@ -763,11 +788,22 @@ class AppModel extends ChangeNotifier {
   }
 
   /// Reconnects by itself after an interruption, and continues where it was.
-  Future<Activity> _outgoing(String name, String via, List<SendItem> items, Future<SecureSession> Function(Activity) connect,
+  Future<Activity> _outgoing(String who, String name, String via, List<SendItem> items, Future<SecureSession> Function(Activity) connect,
       {int tries = 5, String? again, String intent = ''}) async {
-    final a = Activity(name, sending: items.isNotEmpty, via: via, outgoing: items);
-    a.again = () => _outgoing(name, via, items, connect, tries: tries, again: again, intent: intent);
+    // A second tap on the same device means the same transfer.
+    final id = items.isEmpty ? null : transferId([for (final i in items) i.info]);
+    final same = id == null ? null : activity.where((a) => a.active && a.to == (who, id)).firstOrNull;
+    if (same != null) return same;
+    final a = Activity(name, sending: items.isNotEmpty, via: via, outgoing: items)..to = (who, id);
+    a.again = () => _outgoing(who, name, via, items, connect, tries: tries, again: again, intent: intent);
     _list(a);
+    try {
+      items = a.outgoing = await _refreshed(items);
+      a.count(items.length, items.fold(0, (x, y) => x + y.size));
+    } catch (e) {
+      _fail(a, e);
+      return a;
+    }
     var met = false;
     for (var n = 1; ; n++) {
       SecureSession? s;
@@ -796,7 +832,7 @@ class AppModel extends ChangeNotifier {
   Future<Activity> sendTo(Device d) => _to(d, List.of(tray));
 
   Future<Activity> _to(Device d, List<SendItem> items, {String intent = ''}) =>
-      _outgoing(d.name, d.net == null ? 'Bluetooth' : 'Wi-Fi', items, (_) async {
+      _outgoing(d.id, d.name, d.net == null ? 'Bluetooth' : 'Wi-Fi', items, (_) async {
         final now = devices.where((x) => x.id == d.id).firstOrNull ?? d;
         final net = d.net == null ? null : now.net ?? d.net, ble = now.ble ?? d.ble, b = _ble;
         if (net == null || net.addresses.isEmpty) {
@@ -822,7 +858,7 @@ class AppModel extends ChangeNotifier {
   Future<Activity> useTicket(Ticket t) async {
     final items = t.senderShows ? <SendItem>[] : List.of(tray);
     var joined = false;
-    final a = await _outgoing(t.name, 'Wi-Fi', items, (_) async {
+    final a = await _outgoing(hex(t.publicKey), t.name, 'Wi-Fi', items, (_) async {
       Future<SecureSession> on(ByteChannel c) => SecureSession.connect(c, me, token: t.token, expectPeer: t.publicKey);
       Future<SecureSession> go(Duration limit) async => on(await connectAny(t.addresses, t.port, timeout: limit));
       if (t.ssid == null || joined) {
@@ -1042,6 +1078,12 @@ class AppModel extends ChangeNotifier {
     if (!Native.isPhone) await DesktopWifi.stop();
     notifyListeners();
   }
+
+  final Set<SecureSession> _talking = {};
+
+  /// What the system does to connections when it ends the app.
+  @visibleForTesting
+  Future<void> dropConnections() => Future.wait([for (final s in _talking.toList()) s.close()]);
 
   @override
   void dispose() {

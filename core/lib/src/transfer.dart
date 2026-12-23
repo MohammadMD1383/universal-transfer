@@ -97,7 +97,7 @@ Future<void> sendItems(
       while (true) {
         final m = await s.readJson();
         if (m['t'] == 'cancel') {
-          remoteEnd = const TransferStopped('Stopped on the other device');
+          remoteEnd = _stoppedThere(m);
           break;
         }
         control.add(m);
@@ -309,11 +309,22 @@ Stream<Uint8List> _cut(Stream<List<int>> src, int limit, int size) async* {
   if (n > 0) yield Uint8List.sublistView(hold, 0, n);
 }
 
+TransferStopped _stoppedThere(Map<String, dynamic> m) {
+  final why = '${m['why'] ?? ''}'.replaceAll(RegExp(r'[\x00-\x1f\u202a-\u202e\u2066-\u2069]'), ' ');
+  return TransferStopped(why.isEmpty ? 'Stopped on the other device' : why.length > 200 ? why.substring(0, 200) : why);
+}
+
 Future<Offer> readOffer(SecureSession s) async {
   final m = await s.readJson();
-  if (m['t'] == 'cancel') {
-    throw const TransferStopped('Stopped on the other device');
+  try {
+    return _parseOffer(m);
+  } on TypeError {
+    throw const FormatException('Bad offer');
   }
+}
+
+Offer _parseOffer(Map<String, dynamic> m) {
+  if (m['t'] == 'cancel') throw _stoppedThere(m);
   if (m['t'] != 'offer') throw const FormatException('Expected an offer');
   final items = [
     for (final j in m['items'] as List)
@@ -338,6 +349,9 @@ Future<Offer> readOffer(SecureSession s) async {
 Future<void> rejectOffer(SecureSession s, [String? why]) =>
     s.sendJson({'t': 'reject', if (why != null) 'why': why});
 
+/// Transfers being received, by the folder of their unfinished files.
+final Map<String, (SecureSession, Completer<void>)> _busy = {};
+
 /// Accepts [offer] into [folder]. Unfinished files stay in a hidden folder and
 /// continue from where they stopped when the same transfer is offered again,
 /// also over another kind of connection.
@@ -360,6 +374,13 @@ Future<List<ReceivedItem>> receiveItems(
   final tmp = Directory(
     p.join(folder.path, '.universal-transfer', '${s.peerId.substring(0, 16)}-${offer.id}'),
   );
+  // The sender starts again when its connection broke, perhaps before this side
+  // has noticed. The new connection takes over, and two never write at once.
+  for (var other = _busy[tmp.path]; other != null; other = _busy[tmp.path]) {
+    unawaited(other.$1.close());
+    await other.$2.future;
+  }
+  final mine = _busy[tmp.path] = (s, Completer<void>());
   Future<void> clear() async {
     if (await tmp.exists()) await tmp.delete(recursive: true);
     try {
@@ -491,7 +512,7 @@ Future<List<ReceivedItem>> receiveItems(
           if (need.isEmpty) break loop;
           await s.sendJson({'t': 'again', 'need': need});
         case 'cancel':
-          throw const TransferStopped('Stopped on the other device');
+          throw _stoppedThere(m);
         default:
           throw const FormatException('Unexpected message');
       }
@@ -502,7 +523,16 @@ Future<List<ReceivedItem>> receiveItems(
 
     // Everything is verified: move it into place. Top-level names that already
     // exist get " (1)", and all entries of one folder follow the same rename.
-    final renamed = <String, String>{};
+    // Within them nothing is replaced either: two folders of the same name, or
+    // names that only differ in what this system cannot store, may meet there.
+    final dirs = <String, Future<String>>{'': Future.value(folder.path)};
+    Future<String> dir(List<String> parts) => dirs[parts.join('/')] ??= () async {
+      final up = await dir(parts.sublist(0, parts.length - 1));
+      var at = p.join(up, parts.last);
+      if (parts.length == 1 || await FileSystemEntity.isFile(at)) at = await _free(up, parts.last);
+      await Directory(at).create(recursive: true);
+      return at;
+    }();
     final result = <ReceivedItem>[];
     for (var i = 0; i < items.length; i++) {
       final it = items[i];
@@ -511,21 +541,15 @@ Future<List<ReceivedItem>> receiveItems(
         continue;
       }
       final rel = safeRelativePath(it.name).split('/');
-      final String target;
-      if (rel.length == 1 && it.kind != ItemKind.folder) {
-        target = await _free(folder.path, rel.first);
-      } else {
-        final root = renamed[rel.first] ??= p.basename(await _free(folder.path, rel.first));
-        target = p.joinAll([folder.path, root, ...rel.skip(1)]);
-      }
       if (it.kind == ItemKind.folder) {
-        await Directory(target).create(recursive: true);
-        if (rel.length == 1) {
-          result.add(ReceivedItem(it.kind, p.basename(target), 0, path: target));
+        final known = dirs.containsKey(rel.join('/'));
+        final at = await dir(rel);
+        if (rel.length == 1 && !(known && result.any((r) => r.path == at))) {
+          result.add(ReceivedItem(it.kind, p.basename(at), 0, path: at));
         }
         continue;
       }
-      await Directory(p.dirname(target)).create(recursive: true);
+      final target = await _free(await dir(rel.sublist(0, rel.length - 1)), rel.last);
       if (it.size == 0 && !await part(i).exists()) await part(i).create();
       await part(i).rename(target);
       if (it.modifiedMs != null) {
@@ -555,9 +579,21 @@ Future<List<ReceivedItem>> receiveItems(
       await clear();
       throw const TransferStopped('Cancelled');
     }
+    if (e is FileSystemException) {
+      // Trying again would end the same way, so the sender should hear why.
+      final full = const {28, 112, 122}.contains(e.osError?.errorCode);
+      try {
+        await s.sendJson({
+          't': 'cancel',
+          'why': full ? 'The other device has no space left to save it' : 'The other device could not save it',
+        }).timeout(const Duration(seconds: 1));
+      } catch (_) {}
+    }
     rethrow;
   } finally {
     over = true;
+    _busy.remove(tmp.path);
+    mine.$2.complete();
   }
 }
 
