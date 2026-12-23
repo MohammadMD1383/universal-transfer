@@ -12,7 +12,7 @@ need the same version.
 
 - Two whole copies of the app on one network (`app/test/model_test.dart`): finding each other, confirming once, moving a file and text, declining and trying again, refusing an unconfirmed device, fetching what the other holds ready, pairing codes in both directions, history without text.
 - Two running copies of the Linux app: every screen opened, a login, a text, a 300 MB file and a folder sent, files identical.
-- The Android app on an Android 14 emulator: an installed app, a shared picture and a text sent to Linux; a folder, a file and a text received into Downloads, all identical. The temporary Wi-Fi network was created and its codes shown.
+- The Android app on an Android 14 emulator: an installed app, a shared picture and a text sent to Linux; a folder, a file and a text received into Downloads, all identical. The temporary Wi-Fi network was created and its codes shown. After the new look, a text went from the phone to Linux again.
 - Direct network cable without a router: two separated networks joined by a virtual cable, 60 MB identical.
 - Own Bonjour on Linux against the system's Avahi: each sees the other.
 - Browser page in Chrome: every kind of data shown, opened with the scanned code and with only the address and the 6-digit number, password shown, files stored only after a yes, a refusal shown.
