@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_zxing/scanner.dart';
 import 'package:transfer_core/transfer_core.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../model.dart';
+import '../platform.dart';
 import 'qr.dart';
 import 'scan_page.dart';
 import 'send_page.dart' show askText;
@@ -37,13 +37,13 @@ class _LightPageState extends State<LightPage> {
   @override
   void initState() {
     super.initState();
-    WakelockPlus.enable();
+    screenOn(true);
     _prepare();
   }
 
   @override
   void dispose() {
-    WakelockPlus.disable();
+    screenOn(false);
     super.dispose();
   }
 

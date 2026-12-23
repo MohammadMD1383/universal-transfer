@@ -8,9 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:transfer_core/transfer_core.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../model.dart';
+import '../platform.dart';
 import 'scan_page.dart';
 import 'send_page.dart' show askText;
 import 'shell.dart';
@@ -36,7 +36,7 @@ class _SoundSendPageState extends State<SoundSendPage> {
   @override
   void dispose() {
     _playing = false;
-    WakelockPlus.disable();
+    screenOn(false);
     _player.dispose();
     super.dispose();
   }
@@ -53,7 +53,7 @@ class _SoundSendPageState extends State<SoundSendPage> {
       _round = 0;
     });
     try {
-      await WakelockPlus.enable();
+      await screenOn(true);
       final data = await Bundle.pack(_items, passphrase: _pass);
       final tx = SoundSender(data, _p);
       setState(() => _each = tx.duration);
@@ -82,7 +82,7 @@ class _SoundSendPageState extends State<SoundSendPage> {
   Future<void> _halt() async {
     setState(() => _playing = false);
     await _player.stop();
-    await WakelockPlus.disable();
+    await screenOn(false);
   }
 
   @override
@@ -155,7 +155,7 @@ class _SoundListenPageState extends State<SoundListenPage> {
         noiseSuppress: false,
       ));
       if (!mounted) return;
-      await WakelockPlus.enable();
+      await screenOn(true);
       _sub = s.listen(_onAudio, onError: (Object e) => setState(() => _error = AppModel.readable(e)));
     } catch (e) {
       if (mounted) setState(() => _error = AppModel.readable(e));
@@ -183,7 +183,7 @@ class _SoundListenPageState extends State<SoundListenPage> {
   void dispose() {
     _sub?.cancel();
     _rec.dispose();
-    WakelockPlus.disable();
+    screenOn(false);
     super.dispose();
   }
 

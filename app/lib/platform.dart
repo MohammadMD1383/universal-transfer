@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:transfer_core/transfer_core.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 /// What the phone's hardware and system allow. All false on desktop.
 class NativeCaps {
@@ -193,4 +194,12 @@ class NativeUsbChannel extends ByteChannel {
     await Native.call<void>('usbClose');
     _end();
   }
+}
+
+/// Keeps the screen on while it is showing or hearing something. Some Linux
+/// desktops have no way to ask for that, which must not stop the transfer.
+Future<void> screenOn(bool on) async {
+  try {
+    await WakelockPlus.toggle(enable: on);
+  } catch (_) {}
 }
