@@ -81,7 +81,7 @@ class _NearbyState extends State<Nearby> {
     final t = Theme.of(context), l = Look.of(context), still = calm(context);
     const tall = 122.0;
     final cell = min(148.0, w / max(1, min(perRow, devices.length)));
-    final h = rows * tall + 96.0, me = Offset(w / 2, h - 44);
+    final h = rows * tall + (devices.isEmpty ? 120.0 : 96.0), me = Offset(w / 2, h - 44);
     Offset place(int i) {
       // The first row to fill is the one nearest to this device. The ends of
       // a row sit lower, as on a ring.

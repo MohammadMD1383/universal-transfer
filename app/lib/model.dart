@@ -172,7 +172,9 @@ class AppModel extends ChangeNotifier {
 
   static Future<Directory> _defaultFolder() async {
     if (Platform.isAndroid) {
-      return Directory(p.join((await getExternalStorageDirectory())!.path, 'Received'));
+      // Not there for a moment after the phone has started.
+      final d = await getExternalStorageDirectory() ?? await getApplicationSupportDirectory();
+      return Directory(p.join(d.path, 'Received'));
     }
     if (Platform.isIOS) return getApplicationDocumentsDirectory();
     try {
