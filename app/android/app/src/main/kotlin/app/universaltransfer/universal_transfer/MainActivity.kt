@@ -91,6 +91,13 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        /** For work that runs after a question: a problem becomes an answer, not a crash. */
+        fun guard(f: () -> Unit) = try {
+            f()
+        } catch (e: Throwable) {
+            fail(e)
+        }
+
         /** Runs slow work off the main thread. */
         fun later(f: () -> Any?) = io.execute {
             try {
@@ -105,7 +112,7 @@ class MainActivity : FlutterActivity() {
         when (c.method) {
             "caps" -> r.ok(caps())
             "startHotspot" -> withPermissions(Wifi.permissions()) { ok ->
-                if (ok) wifi.startHotspot(r) else r.fail(Shown("Allow access to nearby devices to create the temporary Wi-Fi network"))
+                r.guard { if (ok) wifi.startHotspot(r) else throw Shown("Allow access to nearby devices to create the temporary Wi-Fi network") }
             }
             "joinWifi" -> wifi.join(c.argument("ssid")!!, c.argument("pass")!!, r)
             "saveWifi" -> wifi.save(c.argument("ssid")!!, c.argument("pass")!!, r)
@@ -130,7 +137,7 @@ class MainActivity : FlutterActivity() {
             "clipboard" -> r.later { files.clipboard() }
             "copySecret" -> r.ok(copySecret(c.argument("text")!!))
             "pickContact" -> withPermissions(listOf(Manifest.permission.READ_CONTACTS)) { ok ->
-                if (ok) pickContact(r) else r.fail(Shown("Allow access to contacts, or type the contact in"))
+                r.guard { if (ok) pickContact(r) else throw Shown("Allow access to contacts, or type the contact in") }
             }
             "takeShared" -> {
                 r.ok(shared)

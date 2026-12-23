@@ -3,9 +3,11 @@
 ## Tested by running it
 
 - Two whole copies of the app on one network (`app/test/model_test.dart`): finding each other, confirming once, moving a file and text, declining and trying again, refusing an unconfirmed device, fetching what the other holds ready, pairing codes in both directions, history without text.
+- Two running copies of the Linux app: every screen opened, a login, a text, a 300 MB file and a folder sent, files identical.
+- The Android app on an Android 14 emulator: an installed app, a shared picture and a text sent to Linux; a folder, a file and a text received into Downloads, all identical. The temporary Wi-Fi network was created and its codes shown.
 - Direct network cable without a router: two separated networks joined by a virtual cable, 60 MB identical.
 - Own Bonjour on Linux against the system's Avahi: each sees the other.
-- Browser page in Chrome: opened with the scanned code and with only the address and the 6-digit number, password shown, files stored only after a yes, a refusal shown.
+- Browser page in Chrome: every kind of data shown, opened with the scanned code and with only the address and the 6-digit number, password shown, files stored only after a yes, a refusal shown.
 - Codes on screen (`app/test/light_test.dart`): drawn, tilted, blurred, given noise, read by the app's own scanner, at every density. Face to face, both directions.
 - Speed: 600 MB between two processes on one computer at about 270 MB/s, encrypted and checked. Plain HTTP without encryption did 290 to 370 MB/s on the same computer.
 - Engine tests: published encryption vectors, resume after a break, damaged partial files, unsafe file names, a stranger relaying in the middle.
@@ -18,7 +20,7 @@
 
 ## Needs real devices
 
-- Android: a second device joining the temporary network, NFC in both roles, Bluetooth, cable in both roles and with an iPhone, camera, microphone, contacts, location, installing an app in parts, transfers with the screen off.
+- Android: a second device joining the temporary network, NFC in both roles, Bluetooth, cable in both roles and with an iPhone, camera, microphone, choosing from the contacts app, location, installing an app in parts, transfers with the screen off.
 - iPhone and Mac: everything. The Swift code has only had a syntax check. It has never been compiled, because that needs a Mac.
 - Windows: everything. The app has never been compiled there, because that needs Windows.
 - Linux: hotspot, Bluetooth, cable and camera.

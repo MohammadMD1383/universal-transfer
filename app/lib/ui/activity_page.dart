@@ -244,7 +244,7 @@ class _ReceivedViewState extends State<ReceivedView> {
             if (event.place.isNotEmpty) event.place,
           ].join('\n')
         : place != null
-        ? [if (place.label.isNotEmpty) place.label, '${place.lat}, ${place.lon}'].join('\n')
+        ? [if (place.label.isNotEmpty) place.label, _ltr('${place.lat}, ${place.lon}')].join('\n')
         : r.kind == ItemKind.contact
         ? _card(r.text)
         : r.text;
@@ -292,7 +292,7 @@ class _ReceivedViewState extends State<ReceivedView> {
       final x = RegExp(r'^(?:item\d+\.)?(FN|TEL|EMAIL|ORG|URL)[^:]*:(.*)$').firstMatch(line);
       if (x == null || x[2]!.trim().isEmpty) continue;
       final v = x[2]!.replaceAllMapped(RegExp(r'\\(.)'), (m) => m[1]!).trim();
-      x[1] == 'FN' ? out.insert(0, v) : out.add(v);
+      x[1] == 'FN' ? out.insert(0, v) : out.add(x[1] == 'ORG' ? v : _ltr(v));
     }
     return out.take(8).join('\n');
   }
@@ -304,6 +304,9 @@ class _ReceivedViewState extends State<ReceivedView> {
         final x = await OpenFilex.open(f.path);
         if (x.type != ResultType.done) throw ChannelClosed('No app here can open this.');
       });
+
+  /// Keeps numbers in order next to a name written from right to left.
+  static String _ltr(String s) => '\u2066$s\u2069';
 
   static bool _rtl(String s) => RegExp(r'^[^A-Za-z]*[\u0590-\u08FF\uFB1D-\uFEFC]').hasMatch(s);
 }

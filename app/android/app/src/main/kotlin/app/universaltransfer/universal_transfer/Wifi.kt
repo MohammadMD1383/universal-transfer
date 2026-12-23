@@ -48,7 +48,7 @@ class Wifi(private val a: MainActivity) {
         wm.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
             override fun onStarted(h: WifiManager.LocalOnlyHotspotReservation) {
                 hotspot = h
-                r.ok(details(h))
+                r.guard { r.ok(details(h)) }
             }
 
             override fun onStopped() {
