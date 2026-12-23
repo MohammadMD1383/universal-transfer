@@ -84,12 +84,19 @@ class Native {
 Future<NfcCardChannel> openNfcCard({void Function()? onTouch}) async {
   final done = Completer<NfcCardChannel>();
   NfcCardChannel? ch;
+  var used = false;
   late final StreamSubscription<Map<Object?, Object?>> sub;
   sub = Native.events.listen((e) {
     if (e['e'] == 'apdu') {
       final a = e['data']! as Uint8List;
       if (NfcCardChannel.isSelect(a)) {
-        ch?.lost();
+        // An iPhone selects the app once by itself and once for us, so a
+        // second request before any data belongs to the same touch.
+        if (ch != null) {
+          if (used) ch!.lost();
+          Native.call<void>('nfcReply', {'data': NfcCardChannel.selected});
+          return;
+        }
         final fresh = ch = NfcCardChannel(onClose: () async {
           await sub.cancel();
           await Native.call<void>('nfcCard', {'on': false});
@@ -98,6 +105,7 @@ Future<NfcCardChannel> openNfcCard({void Function()? onTouch}) async {
         Native.call<void>('nfcReply', {'data': NfcCardChannel.selected});
         if (!done.isCompleted) done.complete(fresh);
       } else if (ch != null) {
+        used = true;
         Native.call<void>('nfcReply', {'data': ch!.handle(a)});
       }
     } else if (e['e'] == 'nfcCardLost') {

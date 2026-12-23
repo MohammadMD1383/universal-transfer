@@ -120,10 +120,19 @@ class AppModel extends ChangeNotifier {
     } catch (e) {
       startError = 'This device cannot be reached over the network: $e';
     }
-    await _applyVisible();
     _subs
       ..add(Native.on('shared').listen((e) => addShared(e['items']! as List)))
+      ..add(Native.on('p2pPeer').listen((e) {
+        final id = e['id']! as String;
+        _nearApple[id] = Peer(id, e['name']! as String, e['os']! as String, e['port']! as int, ['127.0.0.1']);
+        _mergePeers();
+      }))
+      ..add(Native.on('p2pLost').listen((e) {
+        _nearApple.remove(e['id']);
+        _mergePeers();
+      }))
       ..add(Native.on('usbOpen').listen((e) => _usbOpened(e['host'] == true)));
+    await _applyVisible();
     try {
       addShared(await Native.call<List<Object?>>('takeShared') ?? const []);
     } catch (_) {}
@@ -214,13 +223,21 @@ class AppModel extends ChangeNotifier {
     } catch (_) {}
     final d = _discovery = Discovery(id: id, name: me.device.name, os: me.device.os, port: port, silent: !visible);
     _subs.add(d.peers.listen((l) {
-      peers = l;
-      notifyListeners();
+      _lanPeers = l;
+      _mergePeers();
     }));
     try {
       await d.start();
     } catch (e) {
       debugPrint('discovery: $e');
+    }
+    if (caps.appleP2p) {
+      try {
+        await Native.call<void>('p2pStart',
+            {'id': id, 'name': me.device.name, 'os': me.device.os, 'port': port, 'visible': visible});
+      } catch (e) {
+        debugPrint('peer to peer: $e');
+      }
     }
     // Bonjour as well: iPhones only allow our own broadcast with a special
     // permission from Apple, and Bonjour needs none.
@@ -251,6 +268,15 @@ class AppModel extends ChangeNotifier {
     } catch (e) {
       debugPrint('bonjour: $e');
     }
+  }
+
+  // Apple devices nearby that share no network with this one. Swift opens a
+  // local port that leads to each of them.
+  List<Peer> _lanPeers = const [];
+  final Map<String, Peer> _nearApple = {};
+  void _mergePeers() {
+    peers = [..._lanPeers, ..._nearApple.values.where((d) => _lanPeers.every((l) => l.id != d.id))];
+    notifyListeners();
   }
 
   final Map<String, BonsoirService> _resolved = {};

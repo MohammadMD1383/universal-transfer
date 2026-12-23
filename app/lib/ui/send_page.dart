@@ -242,7 +242,7 @@ class _What extends StatelessWidget {
   }
 
   Future<void> _folder() async {
-    if (Platform.isAndroid) {
+    if (Native.isPhone) {
       final l = await Native.call<List<Object?>>('pickFolder') ?? const [];
       m.add([for (final x in l) Native.contentItem(x! as Map<Object?, Object?>)]);
       return;
