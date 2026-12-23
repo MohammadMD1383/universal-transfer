@@ -28,6 +28,7 @@ class Usb(private val a: MainActivity) {
     private var pipe: Pipe? = null
 
     /** Bytes given to Dart that it has not dealt with yet. */
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private val lock = Object()
     private var waiting = 0
 
