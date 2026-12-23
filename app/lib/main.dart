@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 
 import 'model.dart';
+import 'ui/ask.dart';
 import 'ui/shell.dart';
 
 final navigator = GlobalKey<NavigatorState>();
 
-void main() {
+/// [args] are files to send, from "Open with" on a computer.
+void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(TransferApp(model: AppModel()));
+  runApp(TransferApp(model: AppModel(opened: args.where((a) => !a.startsWith('-')).toList())));
 }
 
 class TransferApp extends StatefulWidget {
@@ -22,7 +24,7 @@ class _TransferAppState extends State<TransferApp> {
   @override
   void initState() {
     super.initState();
-    widget.model.asker = DialogAsker(navigator);
+    widget.model.asker = DialogAsker(navigator, widget.model);
     _ready = widget.model.start();
   }
 

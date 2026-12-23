@@ -17,6 +17,7 @@ class NativeCaps {
   bool get usb => _b('usb');
   bool get appleP2p => _b('appleP2p');
   bool get apps => _b('apps');
+  bool get contacts => _b('contacts');
 
   /// Such as "Pixel 9", so that two phones do not carry the same name.
   String? get model => _m['model'] as String?;
@@ -67,6 +68,12 @@ class Native {
       size: (m['size'] as int?) ?? 0,
       modified: m['modified'] == null ? null : DateTime.fromMillisecondsSinceEpoch(m['modified']! as int),
       open: (start) => dir ? const Stream.empty() : _content(uri!, start),
+      // An open file's number lets several connections read it at once. Not
+      // every app that shares something can give one.
+      lane: dir || !Platform.isAndroid ? null : LaneSource(
+        () async => (path: null, fd: await call<int>('contentFd', {'uri': uri})),
+        (fd) => call<void>('closeFd', {'fd': fd}),
+      ),
     );
   }
 
@@ -143,6 +150,37 @@ Future<NfcReaderChannel> openNfcReader({void Function()? onTouch}) async {
   );
   await c.start();
   return c;
+}
+
+/// Two phones that are already connected show each other, by touch, that
+/// nobody is in between. Completes with the answer once they have touched.
+Future<bool> proveByTouch(Uint8List proof, {required bool reader}) async {
+  final ch = reader ? await openNfcReader() : await openNfcCard();
+  final r = ChannelReader(ch);
+  try {
+    if (reader) await ch.write(proof);
+    final other = await r.read(proof.length).timeout(const Duration(seconds: 10));
+    if (!reader) await ch.write(proof);
+    var diff = 0;
+    for (var i = 0; i < proof.length; i++) {
+      diff |= proof[i] ^ other[i];
+    }
+    return diff == 0;
+  } finally {
+    // The answer has to leave before the link closes.
+    Timer(const Duration(milliseconds: 600), ch.close);
+  }
+}
+
+/// Puts text on the clipboard. Something [secret] is marked so that keyboards
+/// and clipboard histories leave it alone, where the system knows such a mark.
+Future<void> copyText(String text, {bool secret = false}) async {
+  if (secret && Native.isPhone || secret && Platform.isMacOS) {
+    try {
+      return await Native.call<void>('copySecret', {'text': text});
+    } catch (_) {}
+  }
+  await Clipboard.setData(ClipboardData(text: text));
 }
 
 /// USB pipe opened by Android, either as the accessory or as the host.

@@ -1,22 +1,34 @@
 package app.universaltransfer.universal_transfer
 
 import android.Manifest
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.os.Parcelable
+import android.provider.ContactsContract.Contacts
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.system.Os
+import android.system.OsConstants
 import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 /** Files that Android hands out as content addresses, and the Downloads folder. */
 class Files(private val c: Context) {
@@ -48,6 +60,31 @@ class Files(private val c: Context) {
         }
         return nextId.incrementAndGet().also { open[it] = s }
     }
+
+    /**
+     * The number of an open file, from which several threads can read at once.
+     * Null when the other app only offers a stream.
+     */
+    fun number(uri: String): Int? {
+        val u = Uri.parse(uri)
+        return try {
+            val f = if (u.scheme == "file" && File(u.path!!).canonicalPath.startsWith(cache.canonicalPath + "/")) {
+                ParcelFileDescriptor.open(File(u.path!!), ParcelFileDescriptor.MODE_READ_ONLY)
+            } else {
+                resolver.openFileDescriptor(u, "r") ?: return null
+            }
+            if (f.statSize < 0) {
+                f.close()
+                return null
+            }
+            Os.lseek(f.fileDescriptor, 0, OsConstants.SEEK_CUR)
+            f.detachFd()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun closeNumber(fd: Int) = ParcelFileDescriptor.adoptFd(fd).close()
 
     fun read(id: Int, n: Int): ByteArray {
         val s = open[id] ?: return ByteArray(0)
@@ -114,6 +151,18 @@ class Files(private val c: Context) {
     fun shared(i: Intent): List<Map<String, Any?>> {
         cache.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 86_400_000) it.delete() }
         val streams: List<Uri> = if (i.action == Intent.ACTION_SEND_MULTIPLE) list(i) else listOfNotNull(one(i))
+        val out = items(streams)
+        if (streams.isEmpty()) i.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotEmpty() }?.let { return listOf(mapOf("text" to it)) }
+        return out
+    }
+
+    /** Files and pictures copied in another app. */
+    fun clipboard(): List<Map<String, Any?>> {
+        val d = (c.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return emptyList()
+        return items((0 until d.itemCount).mapNotNull { d.getItemAt(it).uri })
+    }
+
+    private fun items(streams: List<Uri>): List<Map<String, Any?>> {
         val out = mutableListOf<Map<String, Any?>>()
         for (u in streams) {
             // Only content addresses: a file path could point into our own private data.
@@ -134,7 +183,6 @@ class Files(private val c: Context) {
             } catch (_: Exception) {
             }
         }
-        if (streams.isEmpty()) i.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotEmpty() }?.let { out += mapOf("text" to it) }
         return out
     }
 
@@ -177,14 +225,91 @@ class Files(private val c: Context) {
         return f.path
     }
 
-    /** Apps that are one APK. Apps split into parts cannot be installed from one file. */
+    /** Installed apps. Those from a store often consist of several parts. */
     fun apps(): List<Map<String, Any?>> {
         val pm = c.packageManager
         return pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .map { it.activityInfo.applicationInfo }
             .distinctBy { it.packageName }
-            .filter { it.splitSourceDirs.isNullOrEmpty() && it.sourceDir?.startsWith("/data/") == true }
-            .map { mapOf("name" to pm.getApplicationLabel(it).toString(), "path" to it.sourceDir, "size" to File(it.sourceDir).length()) }
+            .filter { it.sourceDir?.startsWith("/data/") == true }
+            .map {
+                val parts = listOf(it.sourceDir) + (it.splitSourceDirs ?: emptyArray())
+                mapOf("name" to pm.getApplicationLabel(it).toString(), "package" to it.packageName, "path" to it.sourceDir,
+                    "parts" to parts.size, "size" to parts.sumOf { x -> File(x).length() })
+            }
             .sortedBy { (it["name"] as String).lowercase() }
+    }
+
+    /** Puts the parts of an app in one file. They are packed already. */
+    fun pack(name: String): String {
+        val a = c.packageManager.getApplicationInfo(name, 0)
+        cache.mkdirs()
+        val f = File(cache, "$name.apks")
+        ZipOutputStream(f.outputStream().buffered(1 shl 18)).use { z ->
+            z.setLevel(0)
+            for ((i, p) in (listOf(a.sourceDir) + (a.splitSourceDirs ?: emptyArray())).withIndex()) {
+                z.putNextEntry(ZipEntry(if (i == 0) "base.apk" else File(p).name))
+                File(p).inputStream().use { it.copyTo(z, 1 shl 18) }
+                z.closeEntry()
+            }
+        }
+        return f.path
+    }
+
+    /** Hands an app in parts to Android, which then asks the person. */
+    fun install(uri: String) {
+        val u = Uri.parse(uri)
+        val stream = (if (u.scheme == "content") resolver.openInputStream(u) else File(uri).inputStream()) ?: throw Shown("The app could not be read")
+        val pi = c.packageManager.packageInstaller
+        val id = pi.createSession(PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL))
+        pi.openSession(id).use { s ->
+            try {
+                var n = 0
+                ZipInputStream(stream.buffered(1 shl 18)).use { z ->
+                    while (true) {
+                        val e = z.nextEntry ?: break
+                        if (!e.name.endsWith(".apk")) continue
+                        s.openWrite("part${n++}.apk", 0, -1).use { o ->
+                            z.copyTo(o, 1 shl 18)
+                            s.fsync(o)
+                        }
+                    }
+                }
+                if (n == 0) throw Shown("This file holds no app")
+                val done = object : BroadcastReceiver() {
+                    override fun onReceive(x: Context, i: Intent) {
+                        if (i.getIntExtra(PackageInstaller.EXTRA_STATUS, 1) == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                            @Suppress("DEPRECATION")
+                            i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let { c.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        } else {
+                            c.unregisterReceiver(this)
+                        }
+                    }
+                }
+                val action = "app.universaltransfer.INSTALL.$id"
+                if (Build.VERSION.SDK_INT >= 33) {
+                    c.registerReceiver(done, IntentFilter(action), Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    c.registerReceiver(done, IntentFilter(action))
+                }
+                // Android fills in its answer, so the intent has to be mutable.
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                s.commit(PendingIntent.getBroadcast(c, id, Intent(action).setPackage(c.packageName), flags).intentSender)
+            } catch (e: Exception) {
+                s.abandon()
+                throw e
+            }
+        }
+    }
+
+    /** The contact the person picked, as a card any phone can read. */
+    fun contact(picked: Uri): Map<String, String>? {
+        resolver.query(picked, arrayOf(Contacts.LOOKUP_KEY, Contacts.DISPLAY_NAME), null, null, null)?.use {
+            if (!it.moveToFirst()) return null
+            val card = Uri.withAppendedPath(Contacts.CONTENT_VCARD_URI, it.getString(0))
+            val text = resolver.openInputStream(card)?.use { i -> i.readBytes().decodeToString() } ?: return null
+            return mapOf("name" to (it.getString(1) ?: "Contact"), "card" to text)
+        }
+        return null
     }
 }

@@ -27,6 +27,9 @@ class LocalIdentity {
 
 enum FrameType { control, data }
 
+/// How the QR code that proves a session starts.
+const proofPrefix = 'utransfer://v#';
+
 typedef Frame = (FrameType, Uint8List);
 
 /// An authenticated, encrypted conversation over any [ByteChannel].
@@ -236,7 +239,7 @@ class SecureSession {
   }
 
   /// The text of the QR code that proves this session to the other device.
-  String get proofText => 'utransfer://v#${base64Url.encode(proof).replaceAll('=', '')}';
+  String get proofText => '$proofPrefix${base64Url.encode(proof).replaceAll('=', '')}';
 
   /// A key only these two devices know, different for every [salt].
   Uint8List secret(Uint8List salt) => noiseHkdf(_export, salt, 1).first;

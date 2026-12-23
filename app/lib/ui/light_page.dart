@@ -9,7 +9,7 @@ import '../model.dart';
 import '../platform.dart';
 import 'qr.dart';
 import 'scan_page.dart';
-import 'send_page.dart' show askText;
+import 'fields.dart';
 
 export 'scan_page.dart' show finishLight;
 
@@ -55,7 +55,7 @@ class _LightPageState extends State<LightPage> {
       var plain = false;
       OpticalSender? tx;
       final only = _items.length == 1 ? _items.first : null;
-      if (only != null && _pass == null && only.kind.isInline && only.kind != ItemKind.secret && only.size > 0 && only.size <= 1200) {
+      if (only != null && _pass == null && only.kind.isInline && !only.kind.isSecret && only.size > 0 && only.size <= 1200) {
         // Readable by any phone's own camera.
         still = [await frameWriter.encode((await only.readAll()).asText)];
         plain = true;
@@ -81,7 +81,7 @@ class _LightPageState extends State<LightPage> {
   Widget build(BuildContext context) {
     final d = _data;
     final rate = _size * _grid * _fps * .6;
-    final secret = _items.any((i) => i.kind == ItemKind.secret);
+    final secret = _items.any((i) => i.kind.isSecret);
     return Scaffold(
       appBar: AppBar(title: const Text('Send by light')),
       body: ListView(padding: const EdgeInsets.fromLTRB(12, 0, 12, 32), children: [
@@ -195,6 +195,7 @@ class _DuplexViewState extends State<DuplexView> {
     scanWindow: const ScanWindow.full(),
     facing: CameraFacing.front,
     maxBarcodes: null,
+    resolution: CameraResolution.fullHd,
   );
   DuplexLink? _link;
   bool _saved = false;
@@ -203,7 +204,7 @@ class _DuplexViewState extends State<DuplexView> {
   @override
   void initState() {
     super.initState();
-    DuplexLink.create(widget.outgoing, blockSize: 260).then((l) {
+    DuplexLink.create(widget.outgoing).then((l) {
       if (mounted) setState(() => _link = l);
     });
   }
@@ -237,8 +238,10 @@ class _DuplexViewState extends State<DuplexView> {
     final over = l.stage == DuplexStage.finished;
     return Column(children: [
       SquareFit(
-        reserve: 330,
-        child: QrPlayer(next: l.next, fps: 10, label: 'Codes for the other screen'),
+        // Six codes stand upright, like the screen.
+        reserve: l.level.codes == 6 ? 250 : 330,
+        shape: l.level.codes == 6 ? 2 / 3 : 1,
+        child: QrPlayer(next: l.next, perPicture: l.level.codes, fps: 15, label: 'Codes for the other screen'),
       ),
       const SizedBox(height: 12),
       Row(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [

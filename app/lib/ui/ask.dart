@@ -1,0 +1,292 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_zxing/scanner.dart';
+import 'package:transfer_core/transfer_core.dart';
+
+import '../model.dart';
+import '../platform.dart';
+import 'qr.dart';
+import 'shell.dart';
+
+/// Puts the questions of [AppModel] on the screen.
+class DialogAsker implements Asker {
+  DialogAsker(this.nav, this.m);
+  final GlobalKey<NavigatorState> nav;
+  final AppModel m;
+
+  @override
+  Future<bool> accept(Future<Offer> offer, SecureSession s, {required bool showCode}) =>
+      _ask((c) => _AcceptDialog(m, offer, s, showCode));
+
+  @override
+  Future<bool> sameDevice(SecureSession s) => _ask((c) => _SameDialog(m, s));
+
+  @override
+  Future<bool> acceptWeb(String from, List<WebFile> files) => _ask((c) => AlertDialog(
+        title: Text('A browser wants to send ${files.length == 1 ? 'a file' : '${files.length} files'}'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final f in files.take(5))
+            Text('${f.name}  ${formatBytes(f.size)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (files.length > 5) Text('and ${files.length - 5} more'),
+          const SizedBox(height: 12),
+          Text('It opened your page from $from.'),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Decline')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Accept')),
+        ],
+      ));
+
+  Future<bool> _ask(WidgetBuilder b) async =>
+      await showDialog<bool>(context: nav.currentContext!, barrierDismissible: false, builder: b) ?? false;
+}
+
+/// Answers a touch from the other phone for as long as a question is open.
+mixin _Touchable<T extends StatefulWidget> on State<T> {
+  AppModel get m;
+  SecureSession get s;
+  void touched(bool same);
+
+  void waitForTouch() {
+    if (!m.caps.nfcCard || s.channel.label == 'NFC') return;
+    proveByTouch(s.proof, reader: false).then((same) {
+      if (mounted) touched(same);
+    }, onError: (_) {
+      if (mounted) waitForTouch();
+    });
+  }
+
+  @override
+  void dispose() {
+    if (m.caps.nfcCard || m.caps.nfcRead) cancelNfc();
+    super.dispose();
+  }
+}
+
+class _AcceptDialog extends StatefulWidget {
+  const _AcceptDialog(this.m, this.offer, this.s, this.showCode);
+  final AppModel m;
+  final Future<Offer> offer;
+  final SecureSession s;
+  final bool showCode;
+  @override
+  State<_AcceptDialog> createState() => _AcceptDialogState();
+}
+
+class _AcceptDialogState extends State<_AcceptDialog> with _Touchable {
+  Offer? o;
+  bool agreed = false, proven = false;
+  late bool _qr = widget.m.confirm == Confirm.qr;
+  late final Future<BarcodeSymbol> _code = frameWriter.encode(s.proofText);
+
+  @override
+  AppModel get m => widget.m;
+  @override
+  SecureSession get s => widget.s;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.showCode) waitForTouch();
+    widget.offer.then((x) {
+      if (!mounted) return;
+      if (agreed) return Navigator.pop(context, true);
+      setState(() => o = x);
+    }, onError: (_) {
+      if (mounted) Navigator.pop(context, true); // The caller sees the error itself.
+    });
+  }
+
+  @override
+  void touched(bool same) {
+    if (!same) return Navigator.pop(context, false);
+    HapticFeedback.mediumImpact();
+    setState(() => proven = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = s.peer.name, items = o?.items;
+    return AlertDialog(
+      scrollable: true,
+      title: Text(items == null ? '$name wants to send something' : '$name wants to send ${describe(items)}'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final i in (items ?? const <ItemInfo>[]).where((i) => !i.name.contains('/')).take(5))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(i.kind.isInline ? kindLabel(i.kind) : '${i.name}${i.size > 0 ? '  ${formatBytes(i.size)}' : ''}',
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        if (widget.showCode) ...[
+          const SizedBox(height: 16),
+          if (proven)
+            const Text('Confirmed by touch.')
+          else ...[
+            CodeText(s.code),
+            const SizedBox(height: 8),
+            if (_qr)
+              Center(
+                child: SizedBox(
+                  width: 200,
+                  height: 200,
+                  child: FutureBuilder(
+                      future: _code,
+                      builder: (_, x) => x.data == null ? const SizedBox() : QrGrid([x.data!], label: 'Code that proves this device')),
+                ),
+              )
+            else
+              TextButton(onPressed: () => setState(() => _qr = true), child: const Text('Show it as a QR code')),
+            const SizedBox(height: 8),
+            Text(agreed
+                ? 'Now confirm on $name.'
+                : 'Accept only if $name shows the same code, or says that it matches after ${m.caps.nfcCard ? 'scanning or a touch' : 'scanning'}.'),
+          ],
+        ],
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Decline')),
+        FilledButton(
+          onPressed: agreed ? null : () => o == null ? setState(() => agreed = true) : Navigator.pop(context, true),
+          child: const Text('Accept'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Asked before the first transfer to a device. The person compares four
+/// digits, scans the other screen or touches the other phone.
+class _SameDialog extends StatefulWidget {
+  const _SameDialog(this.m, this.s);
+  final AppModel m;
+  final SecureSession s;
+  @override
+  State<_SameDialog> createState() => _SameDialogState();
+}
+
+class _SameDialogState extends State<_SameDialog> with _Touchable {
+  bool _tapping = false;
+  String? _note;
+
+  @override
+  AppModel get m => widget.m;
+  @override
+  SecureSession get s => widget.s;
+
+  @override
+  void initState() {
+    super.initState();
+    switch (m.confirm) {
+      case Confirm.qr:
+        WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
+      case Confirm.tap when m.caps.nfcRead:
+        _tap();
+      default:
+        waitForTouch();
+    }
+  }
+
+  @override
+  void touched(bool same) {
+    HapticFeedback.mediumImpact();
+    same ? Navigator.pop(context, true) : _wrong();
+  }
+
+  void _wrong() => setState(() {
+        _tapping = false;
+        _note = 'That is not ${s.peer.name}, or someone is in between. Do not send.';
+      });
+
+  Future<void> _scan() async {
+    if (!mounted) return;
+    final same = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => ProofScanPage(s)));
+    if (!mounted || same == null) return;
+    same ? Navigator.pop(context, true) : _wrong();
+  }
+
+  Future<void> _tap() async {
+    setState(() {
+      _tapping = true;
+      _note = null;
+    });
+    await cancelNfc();
+    try {
+      final same = await proveByTouch(s.proof, reader: true);
+      if (mounted) touched(same);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _tapping = false;
+        _note = AppModel.readable(e);
+      });
+      waitForTouch();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        scrollable: true,
+        title: Text('Does ${s.peer.name} show this code?'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          CodeText(s.code),
+          const SizedBox(height: 8),
+          Text(_tapping ? 'Hold the phones back to back.' : 'Or let this device check it for you:'),
+          Wrap(spacing: 8, children: [
+            TextButton.icon(onPressed: _scan, icon: const Icon(Icons.qr_code_scanner_rounded), label: const Text('Scan its QR code')),
+            if (m.caps.nfcRead && !_tapping)
+              TextButton.icon(onPressed: _tap, icon: const Icon(Icons.contactless_outlined), label: const Text('Touch it')),
+          ]),
+          if (_note != null) Text(_note!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          const SizedBox(height: 8),
+          const Text('You only need to check this once per device.'),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('No, cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Yes, send')),
+        ],
+      );
+}
+
+/// Reads the code that the other device shows in its question.
+class ProofScanPage extends StatefulWidget {
+  const ProofScanPage(this.s, {super.key});
+  final SecureSession s;
+  @override
+  State<ProofScanPage> createState() => _ProofScanPageState();
+}
+
+class _ProofScanPageState extends State<ProofScanPage> {
+  final _scanner = ScannerController(formats: {BarcodeFormat.qrCode}, detection: DetectionMode.continuous, scanWindow: const ScanWindow.full());
+  bool _done = false;
+
+  @override
+  void dispose() {
+    _scanner.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text('Check ${widget.s.peer.name}')),
+        body: Column(children: [
+          Expanded(
+            child: BarcodeScanner(
+              controller: _scanner,
+              onDetect: (c) {
+                for (final b in c.barcodes) {
+                  if (_done || !b.text.startsWith(proofPrefix)) continue;
+                  _done = true;
+                  Navigator.pop(context, b.text == widget.s.proofText);
+                }
+              },
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('On the other device, choose "Show it as a QR code" in the question and point the camera at it.', textAlign: TextAlign.center),
+          ),
+        ]),
+      );
+}

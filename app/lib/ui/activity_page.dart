@@ -4,10 +4,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import '../platform.dart';
+import 'scan_page.dart' show goToSend;
 import 'shell.dart';
 
 class ActivityPage extends StatelessWidget {
@@ -18,6 +21,11 @@ class ActivityPage extends StatelessWidget {
         if (m.activity.isEmpty)
           Text('Transfers appear here while they run and after they finish.',
               style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        if (m.activity.any((a) => !a.active))
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(onPressed: m.clearActivity, child: const Text('Clear finished')),
+          ),
         for (final a in m.activity)
           Padding(
             key: ObjectKey(a),
@@ -74,15 +82,42 @@ class ActivityCard extends StatelessWidget {
               if (running && left != null && left.inSeconds > 2)
                 left.inMinutes > 0 ? '${left.inMinutes} min left' : '${left.inSeconds} s left',
               a.via,
+              if (!a.active) _when(context, a.started),
             ].join('   '),
             style: t.textTheme.bodySmall!.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
           ),
+          if (a.unfinished && a.outgoing.isNotEmpty)
+            Wrap(spacing: 8, children: [
+              if (a.again != null) FilledButton.tonal(onPressed: () => m.tryAgain(a), child: const Text('Try again')),
+              TextButton(
+                onPressed: () {
+                  m.reuse(a);
+                  m.removeActivity(a);
+                  goToSend();
+                },
+                child: const Text('Send another way'),
+              ),
+            ]),
+          if (a.state == TransferState.done && a.sending && a.outgoing.isNotEmpty)
+            TextButton(
+              onPressed: () {
+                m.reuse(a);
+                goToSend();
+              },
+              child: const Text('Send to someone else'),
+            ),
           for (final r in a.received.take(30)) ReceivedView(m, r),
           if (a.received.length > 30) Text('and ${a.received.length - 30} more in ${m.saveDir.path}'),
         ]),
       ),
     );
   }
+}
+
+String _when(BuildContext c, DateTime t) {
+  final n = DateTime.now(), l = MaterialLocalizations.of(c);
+  final time = l.formatTimeOfDay(TimeOfDay.fromDateTime(t));
+  return t.year == n.year && t.month == n.month && t.day == n.day ? time : '${l.formatShortMonthDay(t)}, $time';
 }
 
 class ReceivedView extends StatefulWidget {
@@ -97,7 +132,7 @@ class _ReceivedViewState extends State<ReceivedView> {
   bool _show = false;
 
   Future<void> _copy(String t, bool secret) async {
-    await Clipboard.setData(ClipboardData(text: t));
+    await copyText(t, secret: secret);
     if (mounted) toast(context, secret ? 'Copied. It leaves the clipboard in 45 seconds.' : 'Copied');
     if (!secret) return;
     Timer(const Duration(seconds: 45), () async {
@@ -108,71 +143,140 @@ class _ReceivedViewState extends State<ReceivedView> {
     });
   }
 
-  Future<void> _open(String target) async {
-    if (target.startsWith('content:')) {
-      try {
-        await Native.call<void>('openLink', {'url': target});
-      } catch (e) {
-        if (mounted) toast(context, AppModel.readable(e));
-      }
-      return;
+  Future<void> _try(Future<void> Function() f) async {
+    try {
+      await f();
+    } catch (e) {
+      if (mounted) toast(context, AppModel.readable(e));
     }
-    final r = await OpenFilex.open(target);
-    if (r.type != ResultType.done && mounted) toast(context, 'No app here can open this.');
   }
+
+  Future<void> _open(String target) => _try(() async {
+        final r = widget.r;
+        if (r.name.toLowerCase().endsWith('.apks') && Platform.isAndroid) {
+          return Native.call<void>('installApp', {'uri': target});
+        }
+        if (target.startsWith('content:')) return Native.call<void>('openLink', {'url': target});
+        // Android keeps no address for a whole folder in Downloads.
+        if (r.kind == ItemKind.folder && Platform.isAndroid) return Native.call<void>('openDownloads');
+        final x = await OpenFilex.open(target);
+        if (x.type != ResultType.done) throw ChannelClosed('No app here can open this.');
+      });
+
+  Future<void> _share(String target) => _try(() async {
+        if (target.startsWith('content:')) return Native.call<void>('shareFile', {'uri': target});
+        final box = context.findRenderObject() as RenderBox?;
+        await SharePlus.instance.share(ShareParams(
+          files: [XFile(target)],
+          // An iPad points at what was pressed.
+          sharePositionOrigin: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+        ));
+      });
 
   @override
   Widget build(BuildContext context) {
-    final r = widget.r;
+    final r = widget.r, m = widget.m;
     if (!r.kind.isInline) {
+      final share = r.path != null && r.kind != ItemKind.folder && !Platform.isLinux;
       return ListTile(
-        contentPadding: const EdgeInsets.only(right: 8),
+        contentPadding: EdgeInsets.zero,
         leading: Icon(kindIcon(r.kind)),
         title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: r.size > 0 ? Text(formatBytes(r.size)) : null,
-        trailing: r.path == null ? null : TextButton(onPressed: () => _open(r.path!), child: const Text('Open')),
+        trailing: r.path == null
+            ? null
+            : Row(mainAxisSize: MainAxisSize.min, children: [
+                if (share)
+                  IconButton(
+                    tooltip: Platform.isIOS ? 'Save or share' : 'Share',
+                    icon: Icon(Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded),
+                    onPressed: () => _share(r.path!),
+                  ),
+                TextButton(onPressed: () => _open(r.path!), child: Text(r.kind == ItemKind.app && Platform.isAndroid ? 'Install' : 'Open')),
+              ]),
       );
     }
-    final secret = r.kind == ItemKind.secret;
+    final secret = r.kind.isSecret;
     final wifi = r.kind == ItemKind.wifi ? parseWifiQr(r.text) : null;
-    final text = wifi != null ? 'Network: ${wifi.$1}\nPassword: ${wifi.$2}' : r.text;
-    final hide = (secret || wifi != null) && !_show;
+    final login = r.kind == ItemKind.login ? Login.parse(r.text) : null;
+    final event = r.kind == ItemKind.event ? readEvent(r.text) : null;
+    final place = r.kind == ItemKind.location ? readGeo(r.text) : null;
+    final key = wifi?.$2 ?? login?.password ?? r.text;
+    final dots = _show ? key : '••••••••';
+    final l = MaterialLocalizations.of(context);
+    final text = wifi != null
+        ? 'Network: ${wifi.$1}\nPassword: $dots'
+        : login != null
+        ? 'User name: ${login.user}\nPassword: $dots'
+        : secret
+        ? dots
+        : event != null
+        ? [
+            event.title,
+            if (event.start case final t?) '${l.formatFullDate(t)}, ${l.formatTimeOfDay(TimeOfDay.fromDateTime(t))}',
+            if (event.place.isNotEmpty) event.place,
+          ].join('\n')
+        : place != null
+        ? [if (place.label.isNotEmpty) place.label, '${place.lat}, ${place.lon}'].join('\n')
+        : r.kind == ItemKind.contact
+        ? _card(r.text)
+        : r.text;
     return Padding(
       padding: const EdgeInsets.only(top: 12, right: 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (r.name != r.kind.name) Text(r.name, style: Theme.of(context).textTheme.labelLarge),
+        if (r.name != r.kind.name && event == null) Text(r.name, style: Theme.of(context).textTheme.labelLarge),
         SelectableText(
-          hide ? (wifi != null ? 'Network: ${wifi.$1}' : '••••••••') : text.length > 4000 ? '${text.substring(0, 4000)}…' : text,
+          text.length > 4000 ? '${text.substring(0, 4000)}…' : text,
           textDirection: _rtl(text) ? TextDirection.rtl : TextDirection.ltr,
         ),
         const SizedBox(height: 8),
-        Wrap(spacing: 8, children: [
-          FilledButton.tonal(onPressed: () => _copy(wifi?.$2 ?? r.text, secret || wifi != null), child: Text(wifi != null ? 'Copy password' : 'Copy')),
-          if (secret || wifi != null)
-            TextButton(onPressed: () => setState(() => _show = !_show), child: Text(_show ? 'Hide' : 'Show')),
-          if (r.kind == ItemKind.link) TextButton(onPressed: () => openLink(context, r.text), child: const Text('Open')),
-          if (wifi != null)
-            TextButton(
-              onPressed: () async {
-                try {
-                  await widget.m.saveWifi(wifi.$1, wifi.$2);
-                } catch (e) {
-                  if (context.mounted) toast(context, 'Could not join: ${AppModel.readable(e)}');
-                }
-              },
-              child: const Text('Join'),
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          if (login != null && login.user.isNotEmpty)
+            FilledButton.tonal(onPressed: () => _copy(login.user, false), child: const Text('Copy user name')),
+          if (event == null && r.kind != ItemKind.contact)
+            FilledButton.tonal(
+              onPressed: () => _copy(place != null ? '${place.lat}, ${place.lon}' : key, secret),
+              child: Text(wifi != null || login != null ? 'Copy password' : 'Copy'),
             ),
-          if (r.kind == ItemKind.contact) TextButton(onPressed: () => _saveAs(r, 'contact.vcf'), child: const Text('Save contact')),
+          if (secret) TextButton(onPressed: () => setState(() => _show = !_show), child: Text(_show ? 'Hide' : 'Show')),
+          if (r.kind == ItemKind.link) TextButton(onPressed: () => openLink(context, r.text), child: const Text('Open')),
+          if (wifi != null) TextButton(onPressed: () => _try(() => m.saveWifi(wifi.$1, wifi.$2)), child: const Text('Join')),
+          if (r.kind == ItemKind.contact)
+            FilledButton.tonal(onPressed: () => _saveAs(r, 'contact.vcf'), child: const Text('Save contact')),
+          if (event != null) FilledButton.tonal(onPressed: () => _saveAs(r, 'event.ics'), child: const Text('Add to calendar')),
+          if (place != null)
+            TextButton(
+              onPressed: () => _try(() => Platform.isAndroid
+                  ? Native.call<void>('openMap', {'url': geoUri(place.lat, place.lon, place.label)})
+                  : openLink(context, Platform.isIOS || Platform.isMacOS
+                      ? 'https://maps.apple.com/?ll=${place.lat},${place.lon}&q=${Uri.encodeComponent(place.label.isEmpty ? 'Shared place' : place.label)}'
+                      : 'https://www.openstreetmap.org/?mlat=${place.lat}&mlon=${place.lon}#map=16/${place.lat}/${place.lon}')),
+              child: const Text('Open in maps'),
+            ),
         ]),
       ]),
     );
   }
 
-  Future<void> _saveAs(ReceivedItem r, String name) async {
-    final f = File('${widget.m.saveDir.path}/${safeRelativePath('${r.name}-$name')}');
-    await f.writeAsBytes(r.bytes!);
-    await _open(f.path);
+  /// Name, numbers and addresses from a contact card.
+  static String _card(String s) {
+    final out = <String>[];
+    for (final line in s.replaceAll(RegExp(r'\r?\n[ \t]'), '').split(RegExp(r'\r?\n'))) {
+      final x = RegExp(r'^(?:item\d+\.)?(FN|TEL|EMAIL|ORG|URL)[^:]*:(.*)$').firstMatch(line);
+      if (x == null || x[2]!.trim().isEmpty) continue;
+      final v = x[2]!.replaceAllMapped(RegExp(r'\\(.)'), (m) => m[1]!).trim();
+      x[1] == 'FN' ? out.insert(0, v) : out.add(v);
+    }
+    return out.take(8).join('\n');
   }
+
+  Future<void> _saveAs(ReceivedItem r, String name) => _try(() async {
+        final dir = await getTemporaryDirectory();
+        final f = File('${dir.path}/${safeRelativePath('${r.name.replaceAll('/', '_')}-$name')}');
+        await f.writeAsBytes(r.bytes!);
+        final x = await OpenFilex.open(f.path);
+        if (x.type != ResultType.done) throw ChannelClosed('No app here can open this.');
+      });
 
   static bool _rtl(String s) => RegExp(r'^[^A-Za-z]*[\u0590-\u08FF\uFB1D-\uFEFC]').hasMatch(s);
 }

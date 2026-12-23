@@ -12,7 +12,7 @@ import 'package:transfer_core/transfer_core.dart';
 import '../model.dart';
 import '../platform.dart';
 import 'scan_page.dart';
-import 'send_page.dart' show askText;
+import 'fields.dart';
 import 'shell.dart';
 
 class SoundSendPage extends StatefulWidget {
@@ -31,7 +31,7 @@ class _SoundSendPageState extends State<SoundSendPage> {
   String? _pass, _error;
   Duration? _each;
 
-  bool get _needsPass => _items.any((i) => i.kind == ItemKind.secret) && _pass == null;
+  bool get _needsPass => _items.any((i) => i.kind.isSecret) && _pass == null;
 
   @override
   void dispose() {

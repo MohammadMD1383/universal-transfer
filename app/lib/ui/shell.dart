@@ -4,6 +4,7 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import 'activity_page.dart';
+import 'arrived.dart';
 import 'receive_page.dart';
 import 'scan_page.dart' show registerTabs;
 import 'send_page.dart';
@@ -28,6 +29,16 @@ class ShellState extends State<Shell> {
     registerTabs((i) {
       if (mounted) go(i);
     });
+    // Text is shown the moment it arrives, wherever the person is in the app.
+    widget.model.onArrived = (a) {
+      if (mounted) showArrived(context, widget.model, a);
+    };
+  }
+
+  @override
+  void dispose() {
+    widget.model.onArrived = null;
+    super.dispose();
   }
 
   static const _tabs = [
@@ -104,87 +115,6 @@ class ShellState extends State<Shell> {
   }
 }
 
-class DialogAsker implements Asker {
-  DialogAsker(this.nav);
-  final GlobalKey<NavigatorState> nav;
-
-  @override
-  Future<bool> accept(Future<Offer> offer, SecureSession s, {required bool showCode}) =>
-      _ask((c) => _AcceptDialog(offer, s, showCode));
-
-  @override
-  Future<bool> codeMatches(SecureSession s) => _ask((c) => AlertDialog(
-        title: Text('Does ${s.peer.name} show this code?'),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          CodeText(s.code),
-          const SizedBox(height: 8),
-          const Text('You only need to check this once per device.'),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('No, cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Yes, send')),
-        ],
-      ));
-
-  Future<bool> _ask(WidgetBuilder b) async =>
-      await showDialog<bool>(context: nav.currentContext!, barrierDismissible: false, builder: b) ?? false;
-}
-
-class _AcceptDialog extends StatefulWidget {
-  const _AcceptDialog(this.offer, this.s, this.showCode);
-  final Future<Offer> offer;
-  final SecureSession s;
-  final bool showCode;
-  @override
-  State<_AcceptDialog> createState() => _AcceptDialogState();
-}
-
-class _AcceptDialogState extends State<_AcceptDialog> {
-  Offer? o;
-  bool agreed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.offer.then((x) {
-      if (!mounted) return;
-      if (agreed) return Navigator.pop(context, true);
-      setState(() => o = x);
-    }, onError: (_) {
-      if (mounted) Navigator.pop(context, true); // The caller sees the error itself.
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final name = widget.s.peer.name, items = o?.items;
-    return AlertDialog(
-      title: Text(items == null ? '$name wants to send something' : '$name wants to send ${describe(items)}'),
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        for (final i in (items ?? const <ItemInfo>[]).where((i) => !i.name.contains('/')).take(5))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text(i.kind.isInline ? kindLabel(i.kind) : '${i.name}${i.size > 0 ? '  ${formatBytes(i.size)}' : ''}',
-                maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-        if (widget.showCode) ...[
-          const SizedBox(height: 16),
-          CodeText(widget.s.code),
-          const SizedBox(height: 8),
-          Text(agreed ? 'Now confirm on $name.' : 'Accept only if the other screen shows the same code.'),
-        ],
-      ]),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Decline')),
-        FilledButton(
-          onPressed: agreed ? null : () => o == null ? setState(() => agreed = true) : Navigator.pop(context, true),
-          child: const Text('Accept'),
-        ),
-      ],
-    );
-  }
-}
-
 class CodeText extends StatelessWidget {
   const CodeText(this.code, {super.key});
   final String code;
@@ -199,8 +129,10 @@ String kindLabel(ItemKind k) => switch (k) {
   ItemKind.text => 'Text',
   ItemKind.link => 'Link',
   ItemKind.secret => 'Password',
+  ItemKind.login => 'Login',
   ItemKind.contact => 'Contact',
   ItemKind.wifi => 'Wi-Fi network',
+  ItemKind.event => 'Event',
   ItemKind.location => 'Location',
   ItemKind.image => 'Photo',
   ItemKind.video => 'Video',
@@ -214,8 +146,10 @@ IconData kindIcon(ItemKind k) => switch (k) {
   ItemKind.text => Icons.notes_rounded,
   ItemKind.link => Icons.link_rounded,
   ItemKind.secret => Icons.key_rounded,
+  ItemKind.login => Icons.password_rounded,
   ItemKind.contact => Icons.person_outline_rounded,
   ItemKind.wifi => Icons.wifi_password_rounded,
+  ItemKind.event => Icons.event_rounded,
   ItemKind.location => Icons.place_outlined,
   ItemKind.image => Icons.image_outlined,
   ItemKind.video => Icons.movie_outlined,
@@ -225,19 +159,28 @@ IconData kindIcon(ItemKind k) => switch (k) {
   ItemKind.app => Icons.apps_rounded,
 };
 
+IconData osIcon(String os) => switch (os) {
+  'android' => Icons.phone_android_rounded,
+  'ios' => Icons.phone_iphone_rounded,
+  'macos' => Icons.laptop_mac_rounded,
+  'windows' => Icons.laptop_windows_rounded,
+  _ => Icons.computer_rounded,
+};
+
 String describe(List<ItemInfo> l) {
   final top = l.where((i) => !i.name.contains('/')).toList();
-  if (top.length == 1) {
-    final k = top.first.kind;
-    return switch (k) {
-      ItemKind.text => 'text',
-      ItemKind.audio => 'an audio file',
-      ItemKind.app || ItemKind.image => 'one ${kindLabel(k).toLowerCase()}',
-      _ => 'a ${kindLabel(k)[0].toLowerCase()}${kindLabel(k).substring(1)}',
-    };
-  }
-  return '${top.length} items';
+  return top.length == 1 ? _one(top.first.kind) : '${top.length} items';
 }
+
+String describeReceived(ReceivedItem r) => _one(r.kind);
+
+String _one(ItemKind k) => switch (k) {
+  ItemKind.text => 'text',
+  ItemKind.audio => 'an audio file',
+  ItemKind.app => 'an app',
+  ItemKind.event => 'an event',
+  _ => 'a ${kindLabel(k)[0].toLowerCase()}${kindLabel(k).substring(1)}',
+};
 
 /// Page body with a readable width and one title.
 class PageBody extends StatelessWidget {
@@ -266,20 +209,26 @@ class SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 24, bottom: 8),
-        child: Row(children: [
-          Expanded(child: Semantics(header: true, child: Text(text, style: Theme.of(context).textTheme.titleMedium))),
-          ?trailing,
-        ]),
+        child: SizedBox(
+          width: double.infinity,
+          // With large text the button goes below instead of over the edge.
+          child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Semantics(header: true, child: Text(text, style: Theme.of(context).textTheme.titleMedium)),
+            ?trailing,
+          ]),
+        ),
       );
 }
 
 /// A full-width way to connect.
 class WayTile extends StatelessWidget {
-  const WayTile({super.key, required this.icon, required this.title, required this.note, this.onTap, this.best = false});
+  const WayTile({super.key, required this.icon, required this.title, required this.note, this.onTap, this.best});
   final IconData icon;
   final String title, note;
   final VoidCallback? onTap;
-  final bool best;
+
+  /// A short reason to take this one first.
+  final String? best;
   @override
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
@@ -290,8 +239,8 @@ class WayTile extends StatelessWidget {
       leading: Icon(icon, color: onTap == null ? null : c.primary),
       title: Text(title),
       subtitle: Text(note),
-      trailing: best
-          ? Text('Fastest here', style: Theme.of(context).textTheme.labelMedium!.copyWith(color: c.primary))
+      trailing: best != null
+          ? Text(best!, style: Theme.of(context).textTheme.labelMedium!.copyWith(color: c.primary))
           : null,
     );
   }

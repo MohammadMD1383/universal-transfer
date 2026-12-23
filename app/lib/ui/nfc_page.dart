@@ -20,6 +20,7 @@ class NfcPage extends StatefulWidget {
 class _NfcPageState extends State<NfcPage> {
   bool _all = false, _touched = false;
   int _run = 0;
+  String? _error;
   late final List<SendItem> _items = widget.sending ? List.of(widget.m.tray) : const [];
 
   // One phone must read and the other answer. The sender reads, except that an
@@ -34,20 +35,25 @@ class _NfcPageState extends State<NfcPage> {
 
   Future<void> _start() async {
     final n = ++_run;
+    if (_error != null) setState(() => _error = null);
     await cancelNfc();
     if (!mounted || n != _run) return;
-    await widget.m.overNfc(
-      reader: _reads,
-      everything: _all,
-      items: _items,
-      onTouch: () {
-        if (!mounted || n != _run) return;
-        HapticFeedback.mediumImpact();
-        _touched = true;
-        Navigator.pop(context);
-        goToActivity(widget.m);
-      },
-    );
+    try {
+      await widget.m.overNfc(
+        reader: _reads,
+        everything: _all,
+        items: _items,
+        onTouch: () {
+          if (!mounted || n != _run) return;
+          HapticFeedback.mediumImpact();
+          _touched = true;
+          Navigator.pop(context);
+          goToActivity(widget.m);
+        },
+      );
+    } catch (e) {
+      if (mounted && n == _run) setState(() => _error = AppModel.readable(e));
+    }
   }
 
   @override
@@ -61,11 +67,19 @@ class _NfcPageState extends State<NfcPage> {
         appBar: AppBar(title: const Text('Tap phones together')),
         body: PageBody(title: 'Hold the phones back to back', children: [
           Text(_all
-              ? 'Keep them together until it finishes. ${widget.sending ? 'About ${(widget.m.trayBytes / 12000).ceil()} s.' : ''}'
+              ? 'Keep them together until it finishes. If they come apart, hold them together again and it continues. ${widget.sending ? 'About ${(widget.m.trayBytes / 12000).ceil()} s.' : ''}'
               : 'One short tap connects them. Wi-Fi then carries the data, and a temporary network is created if they share none.'),
           const SizedBox(height: 24),
           Icon(Icons.contactless_outlined, size: 96, color: Theme.of(context).colorScheme.primary),
           const SizedBox(height: 24),
+          if (_error != null) ...[
+            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(onPressed: _start, child: const Text('Try again')),
+            ),
+            const SizedBox(height: 16),
+          ],
           TileGroup([
             SwitchListTile(
               title: const Text('Send everything by NFC'),

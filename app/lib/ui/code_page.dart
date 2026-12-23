@@ -55,7 +55,7 @@ class _CodePageState extends State<CodePage> {
         _wifi = null;
       }
       await m.saveDir.create(recursive: true);
-      final w = _web ??= await WebShare.start(widget.sending ?? const [], deviceName: m.me.device.name, uploads: m.saveDir);
+      final w = _web ??= await WebShare.start(widget.sending ?? const [], deviceName: m.me.device.name, uploads: m.saveDir, allow: m.asker.acceptWeb);
       _sub ??= w.events.listen(_onWeb);
       if (_ticket != null) m.closeTicket(_ticket!);
       final t = _ticket = await m.openTicket(sending: widget.sending, wifi: _wifi);

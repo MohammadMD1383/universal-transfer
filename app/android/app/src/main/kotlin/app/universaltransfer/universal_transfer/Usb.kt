@@ -6,22 +6,29 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbAccessory
+import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import android.hardware.usb.UsbRequest
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.annotation.RequiresApi
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
- * The cable, with Android's accessory protocol. A computer or another Android
- * phone is the host and this phone the accessory, or the other way round.
+ * The cable. With another Android phone or a computer it uses Android's
+ * accessory protocol, in which either side can be the host. An iPhone in this
+ * phone's port gives a plain pipe, and Dart speaks the iPhone's protocol.
  */
 class Usb(private val a: MainActivity) {
     private val um = a.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -71,10 +78,7 @@ class Usb(private val a: MainActivity) {
 
     private fun start(p: Pipe) {
         pipe = p
-        if (p.host) {
-            talking = true
-            Events.send("usbOpen", "host" to true)
-        }
+        if (p.host) talking = true
         Thread({
             val b = ByteArray(16384)
             try {
@@ -86,7 +90,7 @@ class Usb(private val a: MainActivity) {
                         if (System.currentTimeMillis() - closedAt < 300) continue
                         talking = true
                         synchronized(lock) { waiting = 0 }
-                        Events.send("usbOpen", "host" to false)
+                        Events.send("usbOpen")
                     }
                     synchronized(lock) {
                         waiting += n
@@ -137,16 +141,30 @@ class Usb(private val a: MainActivity) {
 
     // ---- this phone as the host ----
 
-    fun host() {
+    /** Devices that turned out to be something else, until they are unplugged. */
+    private val others = mutableSetOf<String>()
+
+    /**
+     * Opens the phone in this phone's own port. Says which kind it is, or
+     * "none" while there is no phone or the other end drives the cable.
+     */
+    fun host(): String {
         checkAccessory()
-        if (pipe != null || um.accessoryList?.isNotEmpty() == true) return // The other end drives.
-        val d = um.deviceList.values.firstOrNull { isAccessory(it) || it.interfaceCount > 0 && it.deviceClass != UsbConstants.USB_CLASS_HUB }
-            ?: throw Shown("Nothing found on the cable. If the phones just charge, unplug and turn the cable around.")
-        if (!isAccessory(d)) switchToAccessory(d)
+        if (pipe != null || um.accessoryList?.isNotEmpty() == true) return "none"
+        val all = um.deviceList.values
+        others.retainAll(all.map { it.deviceName }.toSet())
+        all.firstOrNull(::isAccessory)?.let { return openAndroid(it) }
+        all.firstOrNull { it.vendorId == APPLE && mux(it) != null }?.let { return openApple(it) }
+        val d = all.firstOrNull { it.deviceName !in others && it.vendorId != APPLE && mayBePhone(it) } ?: return "none"
+        try {
+            switchToAccessory(d)
+        } catch (e: Shown) {
+            others += d.deviceName
+            throw e
+        }
         val until = System.currentTimeMillis() + 15_000
         while (System.currentTimeMillis() < until) {
-            val x = um.deviceList.values.firstOrNull(::isAccessory)
-            if (x != null) return openHost(x)
+            um.deviceList.values.firstOrNull(::isAccessory)?.let { return openAndroid(it) }
             Thread.sleep(250)
         }
         throw Shown("The other phone did not answer. Open the app there and unlock it.")
@@ -154,15 +172,23 @@ class Usb(private val a: MainActivity) {
 
     private fun isAccessory(d: UsbDevice) = d.vendorId == 0x18D1 && d.productId in 0x2D00..0x2D05
 
+    /** Hubs, keyboards, drives and the like say what they are. Phones do not. */
+    private fun mayBePhone(d: UsbDevice): Boolean {
+        if (d.deviceClass == UsbConstants.USB_CLASS_HUB) return false
+        val known = setOf(
+            UsbConstants.USB_CLASS_HID, UsbConstants.USB_CLASS_MASS_STORAGE, UsbConstants.USB_CLASS_AUDIO,
+            UsbConstants.USB_CLASS_VIDEO, UsbConstants.USB_CLASS_PRINTER, UsbConstants.USB_CLASS_HUB,
+        )
+        return (0 until d.interfaceCount).any { d.getInterface(it).interfaceClass !in known }
+    }
+
     private fun switchToAccessory(d: UsbDevice) {
-        if (!allowed(d)) throw Shown("Allow access to the cable to continue")
+        if (!allowed(d)) throw Shown("Allow access to the cable to continue. Unplug it and plug it in to be asked again.")
         val c = um.openDevice(d) ?: throw Shown("The cable could not be opened")
         try {
             val v = ByteArray(2)
             val n = c.controlTransfer(0xC0, 51, 0, 0, v, 2, 2000)
-            if (n < 2 || v[0].toInt() == 0 && v[1].toInt() == 0) {
-                throw Shown("The device on the cable is not an Android phone. For an iPhone, use a tap, a code or Bluetooth.")
-            }
+            if (n < 2 || v[0].toInt() == 0 && v[1].toInt() == 0) throw Shown("The device on the cable is not a phone that this app knows")
             for ((k, s) in listOf(NAME, NAME, NAME, "1.0", "", "1").withIndex()) {
                 val b = s.toByteArray() + 0
                 if (k == 4) continue // No web page to offer when the app is missing.
@@ -175,11 +201,44 @@ class Usb(private val a: MainActivity) {
         Thread.sleep(700)
     }
 
-    private fun openHost(d: UsbDevice) {
+    private fun openAndroid(d: UsbDevice): String {
         if (!allowed(d)) throw Shown("Allow access to the cable to continue")
-        val c: UsbDeviceConnection = um.openDevice(d) ?: throw Shown("The cable could not be opened")
-        val f = d.getInterface(0)
-        c.claimInterface(f, true)
+        val c = um.openDevice(d) ?: throw Shown("The cable could not be opened")
+        begin(c, d.getInterface(0), d)
+        return "android"
+    }
+
+    /** The set-up of an iPhone in which it accepts connections to its apps. */
+    private fun mux(d: UsbDevice): Pair<UsbConfiguration, UsbInterface>? {
+        for (k in d.configurationCount - 1 downTo 0) {
+            val g = d.getConfiguration(k)
+            for (i in 0 until g.interfaceCount) {
+                val f = g.getInterface(i)
+                if (f.interfaceClass == 255 && f.interfaceSubclass == 254 && f.interfaceProtocol == 2) return g to f
+            }
+        }
+        return null
+    }
+
+    private fun openApple(d: UsbDevice): String {
+        if (!allowed(d)) throw Shown("Allow access to the cable to continue")
+        val (g, f) = mux(d)!!
+        val c = um.openDevice(d) ?: throw Shown("The cable could not be opened")
+        // The iPhone starts out as a camera, and Android's own photo import may
+        // hold on to it. It has to let go before the set-up can change.
+        for (i in 0 until d.interfaceCount) {
+            val x = d.getInterface(i)
+            if (c.claimInterface(x, true)) c.releaseInterface(x)
+        }
+        if (!c.setConfiguration(g)) {
+            c.close()
+            throw Shown("Another app is using the iPhone. Close it, or unplug the cable and plug it in again.")
+        }
+        begin(c, f, d)
+        return "iphone"
+    }
+
+    private fun begin(c: UsbDeviceConnection, f: UsbInterface, d: UsbDevice) {
         var rx: UsbEndpoint? = null
         var tx: UsbEndpoint? = null
         for (k in 0 until f.endpointCount) {
@@ -187,13 +246,19 @@ class Usb(private val a: MainActivity) {
             if (e.type != UsbConstants.USB_ENDPOINT_XFER_BULK) continue
             if (e.direction == UsbConstants.USB_DIR_IN) rx = e else tx = e
         }
-        if (rx == null || tx == null) throw Shown("The cable could not be opened")
+        if (rx == null || tx == null || !c.claimInterface(f, true)) {
+            c.close()
+            throw Shown("The cable could not be opened")
+        }
+        fun gone() = um.deviceList.values.none { it.deviceName == d.deviceName }
+        val reader = if (Build.VERSION.SDK_INT >= 26) Ahead(c, rx, ::gone) else null
         start(object : Pipe {
             override val host = true
             override fun read(b: ByteArray): Int {
-                val n = c.bulkTransfer(rx, b, b.size, 500)
+                if (reader != null && Build.VERSION.SDK_INT >= 26) return reader.read(b)
+                val n = c.bulkTransfer(rx, b, b.size, 2000)
                 // -1 means a timeout as well as an unplugged cable.
-                if (n < 0 && um.deviceList.values.none(::isAccessory)) throw IOException("unplugged")
+                if (n < 0 && gone()) throw IOException("unplugged")
                 return maxOf(n, 0)
             }
             override fun write(b: ByteArray) = synchronized(tx) {
@@ -209,6 +274,37 @@ class Usb(private val a: MainActivity) {
                 c.close()
             }
         })
+    }
+
+    /** Keeps several reads waiting, so that the other end never has to pause. */
+    @RequiresApi(26)
+    private class Ahead(private val c: UsbDeviceConnection, rx: UsbEndpoint, private val gone: () -> Boolean) {
+        init {
+            repeat(4) {
+                val r = UsbRequest()
+                val b = ByteBuffer.allocateDirect(16384)
+                if (r.initialize(c, rx)) {
+                    r.clientData = b
+                    r.queue(b)
+                }
+            }
+        }
+
+        fun read(to: ByteArray): Int {
+            val r = try {
+                c.requestWait(500)
+            } catch (_: TimeoutException) {
+                if (gone()) throw IOException("unplugged")
+                return 0
+            } ?: throw IOException("unplugged")
+            val b = r.clientData as ByteBuffer
+            b.flip()
+            val n = b.remaining()
+            b.get(to, 0, n)
+            b.clear()
+            if (!r.queue(b)) throw IOException("unplugged")
+            return n
+        }
     }
 
     // ---- permission ----
@@ -237,6 +333,7 @@ class Usb(private val a: MainActivity) {
     private companion object {
         const val NAME = "Universal Transfer"
         const val ASK = "app.universaltransfer.USB_PERMISSION"
+        const val APPLE = 0x05AC
         const val MAX_WAITING = 4 shl 20
     }
 }

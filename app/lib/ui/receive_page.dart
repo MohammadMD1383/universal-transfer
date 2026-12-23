@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../model.dart';
 import 'bluetooth_page.dart';
+import 'cable_page.dart';
 import 'code_page.dart';
 import 'nfc_page.dart';
 import 'scan_page.dart';
@@ -25,7 +24,7 @@ class ReceivePage extends StatelessWidget {
           leading: Icon(m.visible ? Icons.wifi_tethering_rounded : Icons.wifi_tethering_off_rounded, color: c.primary),
           title: Text(m.visible ? 'Ready as "${m.me.device.name}"' : 'Hidden from nearby devices'),
           subtitle: Text(m.visible
-              ? 'Devices on this network can find you. You approve each transfer.'
+              ? '${m.bluetoothRunning ? 'Devices nearby' : 'Devices on this network'} can find you. You approve each transfer.'
               : 'Others can still reach you with a code.'),
           trailing: Switch(value: m.visible, onChanged: (v) => m.update(show: v)),
         ),
@@ -45,9 +44,15 @@ class ReceivePage extends StatelessWidget {
           onTap: () => open(CodePage(m, sending: null)),
         ),
         WayTile(
+          icon: Icons.cable_rounded,
+          title: 'Cable',
+          note: 'USB to or from a phone',
+          onTap: () => open(CablePage(m, sending: false)),
+        ),
+        WayTile(
           icon: Icons.bluetooth_rounded,
           title: 'Bluetooth',
-          note: Platform.isLinux ? 'Finds a phone or computer that is waiting' : 'Lets a nearby device connect',
+          note: 'Lets a nearby device connect, with no network at all',
           onTap: () => open(BluetoothPage(m, sending: false)),
         ),
         if (m.caps.nfcRead || m.caps.nfcCard)
@@ -64,13 +69,6 @@ class ReceivePage extends StatelessWidget {
           onTap: () => open(SoundListenPage(m)),
         ),
       ]),
-      const SizedBox(height: 16),
-      Text(
-        Platform.isIOS
-            ? 'With a cable: connect the iPhone to a computer and send from the app there.'
-            : 'With a cable: connect the devices and start from the sending one.',
-        style: TextStyle(color: c.onSurfaceVariant),
-      ),
     ]);
   }
 }

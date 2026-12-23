@@ -4,7 +4,7 @@ import 'package:flutter_zxing/scanner.dart';
 import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
-import 'send_page.dart' show askText;
+import 'fields.dart';
 import 'shell.dart';
 
 /// Reads everything the app can show: pairing codes, single codes, grids and
@@ -53,6 +53,12 @@ class _ScanPageState extends State<ScanPage> {
   }
 
   Future<void> _single(String text) async {
+    if (text.startsWith(proofPrefix)) {
+      toast(context, 'This code answers a question on the other screen. Choose "Scan its QR code" there.');
+      await Future<void>.delayed(const Duration(seconds: 3));
+      _done = false;
+      return;
+    }
     final t = Ticket.tryParse(text);
     final shell = Navigator.of(context);
     if (t != null) {
@@ -104,6 +110,7 @@ class _ScanPageState extends State<ScanPage> {
 void Function(int)? _go;
 void registerTabs(void Function(int) f) => _go = f;
 void goToActivity(AppModel m) => _go?.call(2);
+void goToSend() => _go?.call(0);
 
 Future<void> finishLight(BuildContext c, AppModel m, Uint8List data, String via) async {
   String? pass;

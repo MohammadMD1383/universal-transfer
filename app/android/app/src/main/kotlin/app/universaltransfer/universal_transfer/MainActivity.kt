@@ -1,7 +1,10 @@
 package app.universaltransfer.universal_transfer
 
 import android.Manifest
+import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,6 +14,8 @@ import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
+import android.provider.ContactsContract
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -118,6 +123,13 @@ class MainActivity : FlutterActivity() {
             "openContent" -> r.later { files.open(c.argument("uri")!!, c.argument<Number>("start")!!.toLong()) }
             "readContent" -> r.later { files.read(c.argument("id")!!, c.argument("n")!!) }
             "closeContent" -> r.later { files.close(c.argument("id")!!) }
+            "contentFd" -> r.later { files.number(c.argument("uri")!!) }
+            "closeFd" -> r.later { files.closeNumber(c.argument("fd")!!) }
+            "clipboard" -> r.later { files.clipboard() }
+            "copySecret" -> r.ok(copySecret(c.argument("text")!!))
+            "pickContact" -> withPermissions(listOf(Manifest.permission.READ_CONTACTS)) { ok ->
+                if (ok) pickContact(r) else r.fail(Shown("Allow access to contacts, or type the contact in"))
+            }
             "takeShared" -> {
                 r.ok(shared)
                 shared = emptyList()
@@ -125,6 +137,11 @@ class MainActivity : FlutterActivity() {
             "keepAwake" -> keepAwake(c.argument("on")!!, c.argument("text") ?: "", r)
             "multicast" -> r.ok(multicast(c.argument("on")!!))
             "listApps" -> r.later { files.apps() }
+            "packApp" -> r.later { files.pack(c.argument("package")!!) }
+            "installApp" -> r.later { files.install(c.argument("uri")!!) }
+            "openDownloads" -> r.ok(start(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)))
+            "shareFile" -> r.ok(shareFile(Uri.parse(c.argument("uri")!!)))
+            "openMap" -> r.ok(start(Intent(Intent.ACTION_VIEW, Uri.parse(c.argument("url")!!))))
             "openLink" -> r.ok(open(c.argument("url")!!))
             else -> r.fail(Shown("Not available on this phone"))
         }
@@ -140,6 +157,7 @@ class MainActivity : FlutterActivity() {
             "nfcCard" to (nfcOn && p.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)),
             "usb" to (p.hasSystemFeature(PackageManager.FEATURE_USB_ACCESSORY) || p.hasSystemFeature(PackageManager.FEATURE_USB_HOST)),
             "apps" to true,
+            "contacts" to true,
             "model" to Build.MODEL,
         )
     }
@@ -183,6 +201,28 @@ class MainActivity : FlutterActivity() {
     private fun pickFolder(r: Reply) = forResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)) { _, data ->
         val tree = data?.data
         if (tree == null) r.ok(emptyList<Any>()) else r.later { files.tree(tree) }
+    }
+
+    private fun pickContact(r: Reply) = forResult(Intent(Intent.ACTION_PICK, ContactsContract.Contacts.CONTENT_URI)) { _, data ->
+        val u = data?.data
+        if (u == null) r.ok() else r.later { files.contact(u) }
+    }
+
+    /** Kept out of keyboard suggestions and previews, and gone after a while. */
+    private fun copySecret(text: String) {
+        val m = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        m.setPrimaryClip(ClipData.newPlainText("", text).apply {
+            description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        })
+    }
+
+    /** Offers a file from Downloads to other apps. */
+    private fun shareFile(u: Uri) {
+        if (u.scheme != "content") throw Shown("This file cannot be shared from here")
+        val i = Intent(Intent.ACTION_SEND).setType(contentResolver.getType(u) ?: "*/*")
+            .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        i.clipData = ClipData.newRawUri(null, u)
+        start(Intent.createChooser(i, null))
     }
 
     // ---- things shared from other apps ----
@@ -262,6 +302,10 @@ class MainActivity : FlutterActivity() {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             else -> throw Shown("This is not a web link")
         }
+        start(i)
+    }
+
+    private fun start(i: Intent) {
         try {
             startActivity(i)
         } catch (e: ActivityNotFoundException) {

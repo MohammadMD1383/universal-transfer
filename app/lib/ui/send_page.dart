@@ -1,14 +1,12 @@
-import 'dart:io';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
-import '../platform.dart';
+import 'add_items.dart';
 import 'bluetooth_page.dart';
+import 'cable_page.dart';
 import 'code_page.dart';
+import 'fields.dart';
 import 'light_page.dart';
 import 'nfc_page.dart';
 import 'scan_page.dart';
@@ -55,6 +53,8 @@ class SendPage extends StatelessWidget {
     }
 
     final small = n <= 2 << 20;
+    // A link or a few words fit in one ordinary code.
+    final short = m.tray.length == 1 && m.tray.first.kind.isInline && !m.tray.first.kind.isSecret && n > 0 && n <= 1200;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (m.startError != null) Padding(padding: const EdgeInsets.only(top: 16), child: Text(m.startError!)),
       SectionTitle('Nearby devices', trailing: TextButton.icon(
@@ -62,28 +62,40 @@ class SendPage extends StatelessWidget {
         icon: const Icon(Icons.dialpad_rounded, size: 18),
         label: const Text('Enter address'),
       )),
-      if (m.peers.isEmpty)
-        Card(
-          child: ListTile(
+      TileGroup([
+        for (final d in m.devices)
+          WayTile(
+            icon: osIcon(d.os),
+            title: d.name,
+            note: d.net != null ? 'Same network, ${about(60e6)}' : 'Over Bluetooth, then Wi-Fi by itself when it can',
+            best: d.net != null && m.devices.where((x) => x.net != null).length == 1 && !short ? 'Fastest here' : null,
+            onTap: ready ? () => _start(context, () => m.sendTo(d)) : null,
+          ),
+        if (m.devices.isEmpty)
+          ListTile(
             minTileHeight: 64,
             leading: const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)),
-            title: const Text('Looking on this network'),
+            title: Text(m.bluetoothRunning ? 'Looking on this network and Bluetooth' : 'Looking on this network'),
             subtitle: const Text('Open the app on the other device, or use a way below.'),
           ),
-        )
-      else
-        TileGroup([
-          for (final (i, p) in m.peers.indexed)
-            WayTile(
-              icon: osIcon(p.os),
-              title: p.name,
-              note: 'Same network, ${about(25e6)}',
-              best: i == 0 && m.peers.length == 1,
-              onTap: ready ? () => _start(context, () => m.sendTo(p)) : null,
-            ),
-        ]),
+        if (!m.bluetoothRunning)
+          ListTile(
+            leading: const Icon(Icons.bluetooth_searching_rounded),
+            title: const Text('Also look over Bluetooth'),
+            subtitle: Text(m.bluetoothError ?? 'Finds devices that share no network with this one'),
+            trailing: TextButton(onPressed: () => m.useBluetooth(true), child: const Text('Turn on')),
+          ),
+      ]),
       const SectionTitle('Other ways'),
       TileGroup([
+        if (short)
+          WayTile(
+            icon: Icons.qr_code_rounded,
+            title: 'Show it as a QR code',
+            note: 'Any phone camera reads it. Nothing to connect or install',
+            best: 'Quickest',
+            onTap: () => _open(context, LightPage(m)),
+          ),
         WayTile(
           icon: Icons.qr_code_2_rounded,
           title: 'Show a code',
@@ -96,13 +108,12 @@ class SendPage extends StatelessWidget {
           note: 'The other device shows its code on Receive',
           onTap: ready ? () => _open(context, ScanPage(m)) : null,
         ),
-        if (Platform.isAndroid || !Native.isPhone)
-          WayTile(
-            icon: Icons.cable_rounded,
-            title: 'Cable',
-            note: 'USB to a phone, ${about(18e6)}. Works without any network',
-            onTap: ready ? () => _start(context, m.overCable) : null,
-          ),
+        WayTile(
+          icon: Icons.cable_rounded,
+          title: 'Cable',
+          note: 'USB between a phone and another device, ${about(18e6)}. No network needed',
+          onTap: ready ? () => _open(context, CablePage(m, sending: true)) : null,
+        ),
         WayTile(
           icon: Icons.bluetooth_rounded,
           title: 'Bluetooth',
@@ -136,45 +147,59 @@ class SendPage extends StatelessWidget {
 
   Future<void> _byAddress(BuildContext context) async {
     final t = await askText(context, title: 'Enter address', label: 'For example 192.168.1.20', action: 'Send');
-    if (t == null || !context.mounted) return;
-    final parts = t.trim().split(':');
-    final port = parts.length > 1 ? int.tryParse(parts[1]) : kTransferPort;
-    if (port == null || port < 1 || port > 65535) return toast(context, 'That address has a wrong port number.');
-    await _start(context, () => m.sendTo(Peer('manual-${parts[0]}', parts[0], '', port, [parts[0]])));
+    if (t == null || t.trim().isEmpty || !context.mounted) return;
+    final at = readAddress(t);
+    if (at == null) return toast(context, 'That is not an address this app can use.');
+    await _start(context, () => m.sendTo(Device('manual-${at.$1}', at.$1, '', net: Peer('manual-${at.$1}', at.$1, '', at.$2, [at.$1]))));
   }
 }
 
-IconData osIcon(String os) => switch (os) {
-  'android' => Icons.phone_android_rounded,
-  'ios' => Icons.phone_iphone_rounded,
-  'macos' => Icons.laptop_mac_rounded,
-  'windows' => Icons.laptop_windows_rounded,
-  _ => Icons.computer_rounded,
-};
+/// `host`, `host:port`, an IPv6 address, or one with a port in brackets.
+(String, int)? readAddress(String s) {
+  s = s.trim();
+  var host = s, port = '$kTransferPort';
+  if (RegExp(r'^\[(.+)\](?::(\d+))?$').firstMatch(s) case final m?) {
+    host = m[1]!;
+    port = m[2] ?? port;
+  } else if (s.split(':') case [final h, final p]) {
+    host = h;
+    port = p;
+  }
+  final n = int.tryParse(port);
+  return host.isEmpty || host.contains(RegExp(r'[\s/]')) || n == null || n < 1 || n > 65535 ? null : (host, n);
+}
 
 class _Hint extends StatelessWidget {
   const _Hint();
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 24),
-        child: Text('Choose what to send first. You can mix files, folders, text and passwords.',
+        child: Text('Choose what to send first. You can mix files, folders, text, passwords and more.',
             style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
       );
 }
 
-class _What extends StatelessWidget {
+class _What extends StatefulWidget {
   const _What(this.m);
   final AppModel m;
+  @override
+  State<_What> createState() => _WhatState();
+}
+
+class _WhatState extends State<_What> {
+  bool _all = false;
+  AppModel get m => widget.m;
 
   @override
   Widget build(BuildContext context) {
-    Widget b(IconData i, String t, Future<void> Function() f) => ActionChip(
-          avatar: Icon(i, size: 18),
-          label: Text(t),
+    final add = AddItems(m, context);
+    Widget b((IconData, String, Future<void> Function()) x) => ActionChip(
+          avatar: Icon(x.$1, size: 18),
+          label: Text(x.$2),
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
           onPressed: () async {
             try {
-              await f();
+              await x.$3();
             } catch (e) {
               if (context.mounted) toast(context, AppModel.readable(e));
             }
@@ -183,15 +208,14 @@ class _What extends StatelessWidget {
     final top = m.tray.where((i) => !i.name.contains('/')).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Wrap(spacing: 8, runSpacing: 8, children: [
-        b(Icons.insert_drive_file_outlined, 'Files', () => _pick(FileType.any)),
-        b(Icons.image_outlined, 'Photos', () => _pick(FileType.media)),
-        b(Icons.folder_outlined, 'Folder', _folder),
-        b(Icons.notes_rounded, 'Text or link', () => _text(context)),
-        b(Icons.content_paste_rounded, 'Paste', () => _paste(context)),
-        b(Icons.key_rounded, 'Password', () => _secret(context)),
-        b(Icons.person_outline_rounded, 'Contact', () => _contact(context)),
-        b(Icons.wifi_password_rounded, 'Wi-Fi network', () => _wifi(context)),
-        if (m.caps.apps) b(Icons.apps_rounded, 'App', () => _app(context)),
+        for (final x in add.common) b(x),
+        if (_all) for (final x in add.more) b(x),
+        ActionChip(
+          avatar: Icon(_all ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
+          label: Text(_all ? 'Less' : 'More'),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+          onPressed: () => setState(() => _all = !_all),
+        ),
       ]),
       if (top.isNotEmpty) ...[
         SectionTitle('${top.length} item${top.length == 1 ? '' : 's'}, ${formatBytes(m.trayBytes)}',
@@ -202,183 +226,29 @@ class _What extends StatelessWidget {
               leading: Icon(kindIcon(i.kind)),
               title: Text(i.kind.isInline && i.name == i.kind.name ? kindLabel(i.kind) : i.name,
                   maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text(i.kind == ItemKind.folder
-                  ? '${m.tray.where((x) => x.name.startsWith('${i.name}/') && x.kind != ItemKind.folder).length} files'
-                  : i.kind == ItemKind.secret ? 'Hidden' : i.preview ?? formatBytes(i.size), maxLines: 2, overflow: TextOverflow.ellipsis),
-              trailing: IconButton(
-                tooltip: 'Remove',
-                icon: const Icon(Icons.close_rounded),
-                onPressed: () => m.remove(i),
-              ),
+              subtitle: Text(_about(i), maxLines: 2, overflow: TextOverflow.ellipsis),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (i.kind == ItemKind.text || i.kind == ItemKind.secret)
+                  IconButton(
+                    tooltip: i.kind == ItemKind.secret ? 'Not a password' : 'Treat as a password',
+                    icon: Icon(i.kind == ItemKind.secret ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                    onPressed: () => m.setSecret(i, i.kind != ItemKind.secret),
+                  ),
+                IconButton(
+                  tooltip: 'Remove',
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => m.remove(i),
+                ),
+              ]),
             ),
         ]),
       ],
     ]);
   }
 
-  Future<void> _pick(FileType t) async {
-    for (final f in await FilePicker.pickFiles(type: t)) {
-      final path = f.path;
-      if (path != null) {
-        m.add([await SendItem.file(File(path), name: f.name)]);
-      } else {
-        final size = f.lengthSync() ?? await f.length() ?? (await f.readAsBytes()).length;
-        m.add([
-          SendItem(kind: kindForFile(f.name), name: f.name, size: size, open: (start) => _skip(f.readAsByteStream(), start)),
-        ]);
-      }
-    }
-  }
-
-  static Stream<List<int>> _skip(Stream<Uint8List> s, int n) async* {
-    await for (final c in s) {
-      if (n >= c.length) {
-        n -= c.length;
-        continue;
-      }
-      yield n == 0 ? c : Uint8List.sublistView(c, n);
-      n = 0;
-    }
-  }
-
-  Future<void> _folder() async {
-    if (Native.isPhone) {
-      final l = await Native.call<List<Object?>>('pickFolder') ?? const [];
-      m.add([for (final x in l) Native.contentItem(x! as Map<Object?, Object?>)]);
-      return;
-    }
-    final d = (await FilePicker.pickDirectory())?.toFilePath();
-    if (d != null) m.add(await SendItem.folder(Directory(d)));
-  }
-
-  Future<void> _text(BuildContext c) async {
-    final t = await askText(c, title: 'Text or link', label: 'Write or paste', action: 'Add', lines: 5);
-    if (t != null && t.isNotEmpty) m.add([SendItem.text(t)]);
-  }
-
-  Future<void> _paste(BuildContext c) async {
-    final d = await Clipboard.getData(Clipboard.kTextPlain);
-    if (d?.text?.isNotEmpty ?? false) {
-      m.add([SendItem.text(d!.text!)]);
-    } else if (c.mounted) {
-      toast(c, 'The clipboard has no text.');
-    }
-  }
-
-  Future<void> _secret(BuildContext c) async {
-    final r = await askFields(c, title: 'Password', fields: [('What it is for', false), ('Password', true)], action: 'Add');
-    if (r == null || r[1].isEmpty) return;
-    m.add([SendItem.text(r[1], kind: ItemKind.secret, title: r[0].isEmpty ? 'Password' : r[0])]);
-  }
-
-  Future<void> _wifi(BuildContext c) async {
-    final r = await askFields(c, title: 'Wi-Fi network', fields: [('Network name', false), ('Password', true)], action: 'Add');
-    if (r == null || r[0].isEmpty) return;
-    m.add([SendItem.text(wifiQr(r[0], r[1]), kind: ItemKind.wifi, title: r[0])]);
-  }
-
-  Future<void> _contact(BuildContext c) async {
-    final r = await askFields(c, title: 'Contact', fields: [('Name', false), ('Phone', false), ('Email', false)], action: 'Add');
-    if (r == null || r[0].isEmpty) return;
-    String e(String s) => s.replaceAllMapped(RegExp(r'[\\;,]'), (x) => '\\${x[0]}').replaceAll('\n', ' ');
-    m.add([
-      SendItem.text(
-        'BEGIN:VCARD\r\nVERSION:3.0\r\nN:;${e(r[0])};;;\r\nFN:${e(r[0])}\r\n'
-        '${r[1].isEmpty ? '' : 'TEL;TYPE=CELL:${e(r[1])}\r\n'}${r[2].isEmpty ? '' : 'EMAIL:${e(r[2])}\r\n'}END:VCARD\r\n',
-        kind: ItemKind.contact,
-        title: r[0],
-      ),
-    ]);
-  }
-
-  Future<void> _app(BuildContext c) async {
-    final apps = (await Native.call<List<Object?>>('listApps') ?? const []).cast<Map<Object?, Object?>>();
-    if (!c.mounted) return;
-    final a = await showModalBottomSheet<Map<Object?, Object?>>(
-      context: c,
-      showDragHandle: true,
-      builder: (c) => ListView(children: [
-        for (final a in apps)
-          ListTile(
-            title: Text(a['name']! as String),
-            subtitle: Text(formatBytes(a['size']! as int)),
-            onTap: () => Navigator.pop(c, a),
-          ),
-      ]),
-    );
-    if (a != null) m.add([await SendItem.file(File(a['path']! as String), name: '${a['name']}.apk')]);
-  }
-}
-
-Future<String?> askText(BuildContext c, {required String title, required String label, required String action, int lines = 1}) async =>
-    (await askFields(c, title: title, fields: [(label, false)], action: action, lines: lines))?.first;
-
-Future<List<String>?> askFields(BuildContext c,
-        {required String title, required List<(String, bool)> fields, required String action, int lines = 1}) =>
-    showDialog<List<String>>(context: c, builder: (_) => _Fields(title, fields, action, lines));
-
-class _Fields extends StatefulWidget {
-  const _Fields(this.title, this.fields, this.action, this.lines);
-  final String title, action;
-  final List<(String, bool)> fields;
-  final int lines;
-  @override
-  State<_Fields> createState() => _FieldsState();
-}
-
-class _FieldsState extends State<_Fields> {
-  late final _c = [for (final _ in widget.fields) TextEditingController()];
-  bool _hidden = true;
-  @override
-  void dispose() {
-    for (final c in _c) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  void _done() => Navigator.pop(context, [for (final c in _c) c.text]);
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text(widget.title),
-        scrollable: true,
-        content: SizedBox(
-          width: 420,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            for (final (i, (label, secret)) in widget.fields.indexed)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: TextField(
-                  controller: _c[i],
-                  autofocus: i == 0,
-                  obscureText: secret && _hidden,
-                  enableSuggestions: !secret,
-                  autocorrect: !secret,
-                  minLines: widget.lines,
-                  maxLines: secret ? 1 : widget.lines == 1 ? 1 : 10,
-                  textInputAction: widget.lines > 1
-                      ? TextInputAction.newline
-                      : i == _c.length - 1 ? TextInputAction.done : TextInputAction.next,
-                  onSubmitted: widget.lines == 1 && i == _c.length - 1 ? (_) => _done() : null,
-                  decoration: InputDecoration(
-                    labelText: label,
-                    border: const OutlineInputBorder(),
-                    suffixIcon: secret
-                        ? IconButton(
-                            tooltip: _hidden ? 'Show' : 'Hide',
-                            icon: Icon(_hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                            onPressed: () => setState(() => _hidden = !_hidden),
-                          )
-                        : null,
-                  ),
-                ),
-              ),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: _done, child: Text(widget.action)),
-        ],
-      );
+  String _about(SendItem i) => i.kind == ItemKind.folder
+      ? '${m.tray.where((x) => x.name.startsWith('${i.name}/') && x.kind != ItemKind.folder).length} files'
+      : i.kind.isSecret
+      ? 'Hidden'
+      : i.preview ?? (i.kind.isInline ? kindLabel(i.kind) : formatBytes(i.size));
 }

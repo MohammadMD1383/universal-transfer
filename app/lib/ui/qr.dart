@@ -31,7 +31,7 @@ class QrGrid extends StatelessWidget {
     0 || 1 => (1, 1),
     2 => (2, 1),
     <= 4 => (2, 2),
-    <= 6 => (3, 2),
+    <= 6 => (2, 3),
     _ => (3, 3),
   };
 }
@@ -126,15 +126,18 @@ class _QrPlayerState extends State<QrPlayer> with SingleTickerProviderStateMixin
 
 /// The largest square that fits, so codes use as much screen as possible.
 class SquareFit extends StatelessWidget {
-  const SquareFit({super.key, required this.child, this.reserve = 260, this.max = 640});
+  const SquareFit({super.key, required this.child, this.reserve = 260, this.max = 640, this.shape = 1});
   final Widget child;
   final double reserve, max;
+
+  /// Width divided by height.
+  final double shape;
   @override
   Widget build(BuildContext context) {
     final s = MediaQuery.sizeOf(context);
     return Center(
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: min(max, min(s.width - 24, s.height - reserve)).clamp(160, max)),
+        constraints: BoxConstraints(maxWidth: min(max, min(s.width - 24, (s.height - reserve) * shape)).clamp(160, max)),
         child: child,
       ),
     );

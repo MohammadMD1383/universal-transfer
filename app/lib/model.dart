@@ -9,42 +9,31 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:transfer_core/transfer_core.dart';
 
+import 'activity.dart';
 import 'bluetooth.dart';
 import 'desktop_wifi.dart';
 import 'platform.dart';
 
-enum TransferState { connecting, waiting, running, done, stopped, failed }
+export 'activity.dart';
 
-/// One row in the activity list.
-class Activity extends ChangeNotifier {
-  Activity(this.peer, {required this.sending, required this.via});
-  String peer;
-  bool sending;
-  String via;
-  TransferState state = TransferState.connecting;
-  String status = 'Connecting';
-  TransferProgress? progress;
-  List<ReceivedItem> received = const [];
-  int items = 0, bytes = 0;
-  final CancelToken cancel = CancelToken();
-  final DateTime started = DateTime.now();
-  bool get active => state.index < TransferState.done.index;
-  DateTime _last = DateTime(0);
+/// How a new device proves that nobody sits in between.
+enum Confirm { code, qr, tap, none }
 
-  void set(TransferState s, String text) {
-    state = s;
-    status = text;
-    notifyListeners();
-  }
+/// A device close enough to send to, over the network, Bluetooth or both.
+class Device {
+  const Device(this.id, this.name, this.os, {this.net, this.ble});
+  final String id, name, os;
+  final Peer? net;
+  final BleFound? ble;
+}
 
-  void onProgress(TransferProgress x) {
-    progress = x;
-    if (state != TransferState.running) return set(TransferState.running, sending ? 'Sending' : 'Receiving');
-    final now = DateTime.now();
-    if (now.difference(_last).inMilliseconds < 80 && x.done < x.total) return;
-    _last = now;
-    notifyListeners();
-  }
+/// What the cable and Bluetooth pages hold ready. The device at the other end
+/// can fetch it while the page is open, and at no other time.
+class Offering {
+  Offering(this.items);
+  final List<SendItem> items;
+  final Completer<void> _taken = Completer();
+  Future<void> get taken => _taken.future;
 }
 
 /// Questions only a person can answer. The UI supplies the dialogs.
@@ -52,11 +41,16 @@ abstract class Asker {
   /// With [showCode] this appears at once, before [offer] arrives, because the
   /// person sending is looking for the code on this screen.
   Future<bool> accept(Future<Offer> offer, SecureSession s, {required bool showCode});
-  Future<bool> codeMatches(SecureSession s);
+
+  /// Whether the device at the other end really is the one the person means.
+  Future<bool> sameDevice(SecureSession s);
+
+  /// A browser on the network wants to store files here.
+  Future<bool> acceptWeb(String from, List<WebFile> files);
 }
 
 class AppModel extends ChangeNotifier {
-  AppModel({this.dataDir, this.saveDirOverride, this.network = true});
+  AppModel({this.dataDir, this.saveDirOverride, this.network = true, this.opened = const []});
 
   final Directory? dataDir;
   final Directory? saveDirOverride;
@@ -64,27 +58,39 @@ class AppModel extends ChangeNotifier {
   /// Off in widget tests.
   final bool network;
 
+  /// Files the app was started with.
+  final List<String> opened;
+
   late LocalIdentity me;
   late Directory saveDir;
   late Asker asker;
   NativeCaps caps = const NativeCaps();
   final List<SendItem> tray = [];
   final List<Activity> activity = [];
-  List<Peer> peers = [];
-  bool checkCodes = true, autoAccept = false, visible = true;
-  String? startError;
+  List<Device> devices = [];
+  Confirm confirm = Confirm.code;
+  bool autoAccept = false, visible = true, keepHistory = true;
+
+  /// Null until the person has decided. Phones ask for permission, so it is
+  /// not switched on by itself there.
+  bool? bluetooth;
+  String? startError, bluetoothError;
+
+  /// Text and the like that just arrived, to be shown at once.
+  void Function(Activity)? onArrived;
 
   late File _settings;
-  late TlsIdentity _tls;
+  late History _history;
   LanServer? _server;
   Discovery? _discovery;
   final Map<String, _Live> _tickets = {};
   final Set<String> _confirmed = {}, _approved = {};
   final List<StreamSubscription<Object?>> _subs = [];
 
+  String get shortId => Discovery.shortId(me.keys.public);
   int get port => _server?.port ?? kTransferPort;
   int get trayBytes => tray.fold(0, (a, b) => a + b.size);
-  bool get trayHasSecret => tray.any((i) => i.kind == ItemKind.secret);
+  bool get trayHasSecret => tray.any((i) => i.kind.isSecret);
   bool get canHostWifi => caps.hotspot || DesktopWifi.canHost;
   bool get canJoinWifi => caps.joinWifi || !Native.isPhone;
 
@@ -92,6 +98,7 @@ class AppModel extends ChangeNotifier {
     final dir = dataDir ?? await getApplicationSupportDirectory();
     await dir.create(recursive: true);
     _settings = File(p.join(dir.path, 'settings.json'));
+    _history = History(File(p.join(dir.path, 'history.json')));
     Map<String, dynamic> j = {};
     try {
       j = jsonDecode(await _settings.readAsString()) as Map<String, dynamic>;
@@ -104,19 +111,27 @@ class AppModel extends ChangeNotifier {
       trusted: {...(j['trusted'] as List? ?? []).cast<String>()},
     );
     trustedNames.addAll((j['names'] as Map? ?? {}).cast<String, String>());
-    checkCodes = j['checkCodes'] as bool? ?? true;
+    confirm = Confirm.values.asNameMap()[j['confirm']] ?? Confirm.code;
     autoAccept = j['autoAccept'] as bool? ?? false;
     visible = j['visible'] as bool? ?? true;
+    keepHistory = j['history'] as bool? ?? true;
+    // Windows and Linux ask nothing before Bluetooth is used.
+    bluetooth = j['bluetooth'] as bool? ?? (Platform.isWindows || Platform.isLinux ? true : null);
     final saved = j['folder'] as String?;
     saveDir = saveDirOverride ??
         (saved != null && !Native.isPhone && await Directory(saved).exists()
             ? Directory(saved)
             : await _defaultFolder());
     await _save();
+    if (keepHistory) activity.addAll(await _history.load());
+    try {
+      await addPaths(opened);
+    } catch (e) {
+      debugPrint('opened with: $e');
+    }
     if (!network) return;
     try {
-      _tls = await compute((_) => _makeTlsPem(), null).then((x) => TlsIdentity.fromPem(x.$1, x.$2));
-      _server = await LanServer.bind(_tls, (ch) => _incoming(ch));
+      _server = await LanServer.bind(_incoming);
     } catch (e) {
       startError = 'This device cannot be reached over the network: $e';
     }
@@ -125,21 +140,21 @@ class AppModel extends ChangeNotifier {
       ..add(Native.on('p2pPeer').listen((e) {
         final id = e['id']! as String;
         _nearApple[id] = Peer(id, e['name']! as String, e['os']! as String, e['port']! as int, ['127.0.0.1']);
-        _mergePeers();
+        _merge();
       }))
       ..add(Native.on('p2pLost').listen((e) {
         _nearApple.remove(e['id']);
-        _mergePeers();
+        _merge();
       }))
-      ..add(Native.on('usbOpen').listen((e) => _usbOpened(e['host'] == true)));
+      // Plugged into something that runs the app and has started to talk.
+      ..add(Native.on('usbOpen').listen((_) => _incoming(NativeUsbChannel(false))));
     await _applyVisible();
+    if (bluetooth ?? false) unawaited(_bluetoothOn());
     try {
       addShared(await Native.call<List<Object?>>('takeShared') ?? const []);
     } catch (_) {}
     notifyListeners();
   }
-
-  static (String, String) _makeTlsPem() => TlsIdentity.createPem();
 
   static String _defaultName() {
     if (Platform.isAndroid) return 'Android phone';
@@ -171,23 +186,33 @@ class AppModel extends ChangeNotifier {
       'name': me.device.name,
       'trusted': me.trusted.toList(),
       'names': trustedNames,
-      'checkCodes': checkCodes,
+      'confirm': confirm.name,
       'autoAccept': autoAccept,
       'visible': visible,
+      'history': keepHistory,
+      'bluetooth': ?bluetooth,
       'folder': saveDir.path,
     }));
     if (Platform.isLinux || Platform.isMacOS) await Process.run('chmod', ['600', tmp.path]);
     await tmp.rename(_settings.path);
   }
 
-  Future<void> update({String? name, bool? codes, bool? auto, bool? show, Directory? folder}) async {
+  Future<void> update({String? name, Confirm? confirm, bool? auto, bool? show, bool? history, Directory? folder}) async {
     if (name != null && name.trim().isNotEmpty) me.device = DeviceInfo(name.trim(), me.device.os);
-    checkCodes = codes ?? checkCodes;
+    this.confirm = confirm ?? this.confirm;
     autoAccept = auto ?? autoAccept;
     visible = show ?? visible;
+    keepHistory = history ?? keepHistory;
     saveDir = folder ?? saveDir;
     await _save();
-    if (name != null || show != null) await _applyVisible();
+    if (history != null) keepHistory ? await _history.save(activity) : await _history.clear();
+    if (name != null || show != null) {
+      await _applyVisible();
+      if (_ble != null) {
+        await _bluetoothOff();
+        unawaited(_bluetoothOn());
+      }
+    }
     notifyListeners();
   }
 
@@ -211,20 +236,23 @@ class AppModel extends ChangeNotifier {
 
   BonsoirBroadcast? _bonjour;
   BonsoirDiscovery? _browse;
+  Mdns? _mdns;
 
   Future<void> _applyVisible() async {
     await _discovery?.stop();
     await _bonjour?.stop();
     _bonjour = null;
+    await _mdns?.stop();
+    _mdns = null;
     if (!network || _server == null) return;
-    final id = Discovery.shortId(me.keys.public);
+    final id = shortId;
     try {
       await Native.call<void>('multicast', {'on': true});
     } catch (_) {}
     final d = _discovery = Discovery(id: id, name: me.device.name, os: me.device.os, port: port, silent: !visible);
     _subs.add(d.peers.listen((l) {
       _lanPeers = l;
-      _mergePeers();
+      _merge();
     }));
     try {
       await d.start();
@@ -241,8 +269,25 @@ class AppModel extends ChangeNotifier {
     }
     // Bonjour as well: iPhones only allow our own broadcast with a special
     // permission from Apple, and Bonjour needs none.
-    if (Platform.isLinux) return;
     const type = '_utransfer._tcp';
+    if (Platform.isLinux) {
+      // Linux has no Bonjour that every desktop comes with, so we speak it.
+      final m = _mdns = Mdns(
+        type: type,
+        name: '${me.device.name} ${id.substring(0, 4)}',
+        host: 'ut-$id',
+        port: port,
+        txt: {'id': id, 'n': me.device.name, 'o': me.device.os},
+        advertise: visible,
+        onFound: (txt, port, addresses) => _answers(txt, port, addresses),
+      );
+      try {
+        await m.start();
+      } catch (e) {
+        debugPrint('bonjour: $e');
+      }
+      return;
+    }
     try {
       if (visible) {
         final b = _bonjour = BonsoirBroadcast(
@@ -274,8 +319,14 @@ class AppModel extends ChangeNotifier {
   // local port that leads to each of them.
   List<Peer> _lanPeers = const [];
   final Map<String, Peer> _nearApple = {};
-  void _mergePeers() {
-    peers = [..._lanPeers, ..._nearApple.values.where((d) => _lanPeers.every((l) => l.id != d.id))];
+  void _merge() {
+    final net = {for (final p in _nearApple.values) p.id: p, for (final p in _lanPeers) p.id: p};
+    final ble = {for (final f in _ble?.found ?? const <BleFound>[]) f.id: f};
+    devices = [
+      for (final p in net.values) Device(p.id, p.name, p.os, net: p, ble: _ble?.byId(p.id)),
+      for (final f in ble.values)
+        if (!net.containsKey(f.id)) Device(f.id, f.name, f.os, ble: f),
+    ];
     notifyListeners();
   }
 
@@ -284,19 +335,65 @@ class AppModel extends ChangeNotifier {
     final id = s.attributes['id'];
     if (id == null) return;
     _resolved[id] = s;
-    for (final a in s.hostAddresses) {
-      if (a.contains(':')) continue;
-      // Listed only while it really answers, since Bonjour can be out of date.
-      try {
-        (await Socket.connect(a, s.port, timeout: const Duration(seconds: 2))).destroy();
-        _discovery?.found(id, s.attributes['n'] ?? s.name, s.attributes['o'] ?? '', s.port, a);
-        return;
-      } catch (_) {}
-    }
+    await _answers({'n': s.name, ...s.attributes}, s.port, s.hostAddresses);
   }
 
-  void addManual(String host, int port) =>
-      _discovery?.found('manual-$host', host, '', port, host);
+  /// Lists a device only while it really answers, since Bonjour can be out of
+  /// date.
+  Future<void> _answers(Map<String, String> txt, int port, List<String> addresses) async {
+    final id = txt['id'];
+    if (id == null || id == shortId || addresses.isEmpty) return;
+    try {
+      final c = await connectAny(addresses, port, timeout: const Duration(seconds: 2));
+      final host = c.host;
+      await c.close();
+      if (host != null) _discovery?.found(id, txt['n'] ?? id, txt['o'] ?? '', port, host);
+    } catch (_) {}
+  }
+
+  // ---- Bluetooth ----
+
+  Bluetooth? _ble;
+  bool get bluetoothRunning => _ble != null;
+
+  /// Reached over Bluetooth even where the network could be used too.
+  List<Device> get bluetoothDevices => [for (final f in _ble?.found ?? const <BleFound>[]) Device(f.id, f.name, f.os, ble: f)];
+
+  /// The person's choice, which is remembered.
+  Future<void> useBluetooth(bool on) async {
+    bluetooth = on;
+    await _save();
+    on ? await _bluetoothOn() : await _bluetoothOff();
+  }
+
+  Future<void> _bluetoothOn() async {
+    if (_ble != null) return;
+    bluetoothError = null;
+    final b = _ble = Bluetooth(
+      id: shortId,
+      device: me.device,
+      visible: visible,
+      onChannel: (ch) => _incoming(ch, fast: true),
+      onChange: _merge,
+      known: (id) => _lanPeers.any((p) => p.id == id) || _nearApple.containsKey(id),
+    );
+    notifyListeners();
+    try {
+      await b.start();
+    } catch (e) {
+      bluetoothError = readable(e);
+      _ble = null;
+      await b.stop();
+    }
+    notifyListeners();
+  }
+
+  Future<void> _bluetoothOff() async {
+    final b = _ble;
+    _ble = null;
+    await b?.stop();
+    _merge();
+  }
 
   // ---- choosing what to send ----
 
@@ -327,6 +424,21 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Hides something that turned out to be a password, or the other way round.
+  Future<void> setSecret(SendItem i, bool secret) async {
+    final at = tray.indexOf(i);
+    if (at < 0) return;
+    final text = utf8.decode(await i.readAll(), allowMalformed: true);
+    tray[at] = SendItem.text(text, kind: secret ? ItemKind.secret : null, title: secret ? 'Password' : null);
+    notifyListeners();
+  }
+
+  /// Puts what a row sent back, to send it another way or to someone else.
+  void reuse(Activity a) {
+    tray.addAll(a.outgoing.where((i) => !tray.contains(i)));
+    notifyListeners();
+  }
+
   void clearTray() {
     tray.clear();
     notifyListeners();
@@ -354,7 +466,7 @@ class AppModel extends ChangeNotifier {
 
   // ---- incoming connections ----
 
-  Future<void> _incoming(ByteChannel ch) async {
+  Future<void> _incoming(ByteChannel ch, {bool fast = false}) async {
     try {
       _Live? live;
       final s = await SecureSession.accept(ch, me, findToken: (id) {
@@ -362,16 +474,17 @@ class AppModel extends ChangeNotifier {
         return live?.token;
       });
       if (live?.waiter case final w? when !w.isCompleted) return w.complete(s);
-      await _converse(s, live?.sending ?? const []);
+      final items = live?.sending ?? const <SendItem>[];
+      final a = Activity(s.peer.name, sending: items.isNotEmpty, via: ch.label, outgoing: items);
+      try {
+        await _talk(s, items, a, fast: fast);
+      } catch (e) {
+        if (activity.contains(a) && a.active) _fail(a, e);
+        await s.close();
+      }
     } catch (e) {
       debugPrint('incoming: $e');
     }
-  }
-
-  /// Serves a link whose two ends are equal: Bluetooth, NFC, USB.
-  Future<void> serve(ByteChannel ch, {required bool initiator, required List<SendItem> outgoing, bool allowFast = true}) async {
-    final s = initiator ? await SecureSession.connect(ch, me) : await SecureSession.accept(ch, me);
-    await _converse(s, outgoing, fast: allowFast);
   }
 
   FastPath _fastPath() {
@@ -388,29 +501,56 @@ class AppModel extends ChangeNotifier {
     );
   }
 
-  Future<void> _converse(SecureSession s, List<SendItem> outgoing, {bool fast = false, Activity? shown}) async {
-    final a = shown ?? Activity(s.peer.name, sending: outgoing.isNotEmpty, via: s.channel.label);
+  Offering? _offering;
+
+  /// Holds [items] ready for whoever is at the other end of a cable or picks
+  /// this device over Bluetooth.
+  Offering offer(List<SendItem> items) => _offering = Offering(items);
+  void withdraw(Offering o) {
+    if (_offering == o) _offering = null;
+  }
+
+  /// One conversation from start to end, in whichever directions there is
+  /// something to move. Says whether there was. Throws when it breaks.
+  Future<bool> _talk(SecureSession s, List<SendItem> items, Activity a, {String via = '', bool fast = false}) async {
+    Offering? from;
     try {
-      final g = await agree(s, me, send: outgoing.isNotEmpty, fast: fast ? _fastPath() : null,
-          onStatus: (t) => a.set(TransferState.connecting, t));
+      final g = await agree(
+        s,
+        me,
+        via: via,
+        send: items.isNotEmpty,
+        sendFor: (v) {
+          if (v == 'cable') a.via = 'USB cable';
+          if (items.isEmpty && (v == 'cable' || v == 'pull') && _offering != null) {
+            from = _offering;
+            items = from!.items;
+            a
+              ..outgoing = items
+              ..count(items.length, items.fold(0, (x, y) => x + y.size));
+          }
+          return items.isNotEmpty;
+        },
+        fast: fast ? _fastPath() : null,
+        onStatus: (t) => a.set(TransferState.connecting, t),
+      );
+      a
+        ..peer = s.peer.name
+        ..sending = g.iSend || !g.peerSends && a.sending;
       Future<void> tx() async {
         if (!g.iSend) return;
-        if (shown == null) _list(a);
-        await _transmit(g.session, outgoing, a);
+        _list(a);
+        if (from != null && !from!._taken.isCompleted) from!._taken.complete();
+        await _transmit(g.session, items, a);
       }
 
       if (g.meFirst) await tx();
       if (g.peerSends) {
-        await _receive(g.session, g.iSend ? Activity(s.peer.name, sending: false, via: g.session.channel.label) : a);
+        await _receive(g.session, g.iSend ? Activity(a.peer, sending: false, via: g.session.channel.label) : a);
       }
       if (!g.meFirst) await tx();
-      if (!g.iSend && !g.peerSends && shown != null) {
-        a.set(TransferState.stopped, 'Connected, but neither device had anything to send');
-      }
       await g.session.close();
-    } catch (e) {
-      if (activity.contains(a) && a.active) _fail(a, e);
-      await s.close();
+      return g.iSend || g.peerSends;
     } finally {
       if (fast) unawaited(stopWifi());
     }
@@ -420,7 +560,34 @@ class AppModel extends ChangeNotifier {
     if (activity.contains(a)) return;
     activity.insert(0, a);
     if (activity.length > 100) activity.removeLast();
+    var was = a.active;
+    a.addListener(() {
+      if (was == a.active) return;
+      was = a.active;
+      if (!was && keepHistory) _history.save(activity);
+    });
     notifyListeners();
+  }
+
+  void removeActivity(Activity a) {
+    activity.remove(a);
+    if (keepHistory) _history.save(activity);
+    notifyListeners();
+  }
+
+  void clearActivity() {
+    activity.removeWhere((a) => !a.active);
+    _history.clear();
+    notifyListeners();
+  }
+
+  /// Runs a row that did not make it once more. What had already arrived is
+  /// not sent twice.
+  Future<void> tryAgain(Activity a) async {
+    final f = a.again;
+    if (f == null) return;
+    activity.remove(a);
+    await f();
   }
 
   void _fail(Activity a, Object e) {
@@ -434,13 +601,14 @@ class AppModel extends ChangeNotifier {
     SocketException() => 'The other device could not be reached',
     FileSystemException(:final message) => 'A file could not be read or saved: $message',
     FormatException(:final message) => message,
+    ArgumentError(:final message?) => '$message',
     PlatformException(:final message?) => message,
     _ => '$e'.replaceFirst('Exception: ', ''),
   };
 
   Future<void> _receive(SecureSession s, Activity a) async {
     final offer = readOffer(s);
-    final showCode = !s.verified && checkCodes;
+    final showCode = !s.verified && confirm != Confirm.none;
     bool? answer;
     if (showCode) {
       answer = await asker.accept(offer, s, showCode: true);
@@ -453,17 +621,19 @@ class AppModel extends ChangeNotifier {
       }
     }
     final o = await offer;
-    a
-      ..items = o.items.length
-      ..bytes = o.totalBytes;
     final key = '${s.peerId}/${o.id}';
+    a
+      ..key = key
+      ..count(o.items.length, o.totalBytes);
     answer ??= _approved.contains(key) || (autoAccept && s.verified) || await asker.accept(offer, s, showCode: false);
     if (!answer) {
       await rejectOffer(s);
       return;
     }
     _approved.add(key);
-    if (checkCodes || s.verified) await _trust(s);
+    if (showCode || s.verified) await _trust(s);
+    // The rest of a transfer that broke off takes the place of its old row.
+    activity.removeWhere((x) => x != a && x.key == key && x.state == TransferState.failed);
     _list(a);
     unawaited(Native.keepAwake(true, 'Receiving from ${s.peer.name}'));
     try {
@@ -471,14 +641,26 @@ class AppModel extends ChangeNotifier {
       var got = await receiveItems(s, o, saveDir, onProgress: a.onProgress, cancel: a.cancel);
       got = await _publish(got);
       _approved.remove(key);
-      a.received = got;
-      a.set(TransferState.done, 'Received');
+      _arrived(a, got);
     } catch (e) {
-      a.set(TransferState.failed, e is TransferStopped ? '$e' : 'Interrupted. It continues when the sender reconnects.');
-      if (e is TransferStopped) _approved.remove(key);
+      if (e is TransferStopped) {
+        _approved.remove(key);
+        a.set(TransferState.stopped, '$e');
+      } else if (e is FileSystemException) {
+        a.set(TransferState.failed, readable(e));
+      } else {
+        a.set(TransferState.failed, 'Interrupted. It continues when the sender tries again.');
+      }
+      rethrow;
     } finally {
       unawaited(Native.keepAwake(false));
     }
+  }
+
+  void _arrived(Activity a, List<ReceivedItem> got) {
+    a.received = got;
+    a.set(TransferState.done, 'Received');
+    if (got.any((r) => r.kind.isInline)) onArrived?.call(a);
   }
 
   /// On Android, moves files to the public Downloads folder.
@@ -505,8 +687,7 @@ class AppModel extends ChangeNotifier {
   /// Saves items that arrived over light or sound.
   Future<Activity> keep(List<ReceivedItem> items, String via) async {
     final a = Activity('Nearby device', sending: false, via: via)
-      ..items = items.length
-      ..bytes = items.fold(0, (x, y) => x + y.size);
+      ..count(items.length, items.fold(0, (x, y) => x + y.size));
     await saveDir.create(recursive: true);
     final out = <ReceivedItem>[];
     for (final i in items) {
@@ -525,9 +706,8 @@ class AppModel extends ChangeNotifier {
         out.add(ReceivedItem(i.kind, rel, i.size, path: f.path));
       }
     }
-    a.received = await _publish(out);
-    a.set(TransferState.done, 'Received');
     _list(a);
+    _arrived(a, await _publish(out));
     return a;
   }
 
@@ -536,80 +716,105 @@ class AppModel extends ChangeNotifier {
   Future<void> _transmit(SecureSession s, List<SendItem> items, Activity a) async {
     a
       ..peer = s.peer.name
-      ..via = s.channel.label
-      ..items = items.length
-      ..bytes = items.fold(0, (x, y) => x + y.size);
-    if (checkCodes && !s.verified && !_confirmed.contains(s.peerId)) {
-      a.set(TransferState.waiting, 'Check the code: ${s.code}');
-      if (!await asker.codeMatches(s)) throw const TransferStopped('The codes did not match, so nothing was sent');
+      ..via = s.channel.host == null && a.via.isNotEmpty ? a.via : s.channel.label;
+    if (confirm != Confirm.none && !s.verified && !_confirmed.contains(s.peerId)) {
+      a.set(TransferState.waiting, 'Check that it is ${s.peer.name}');
+      if (!await asker.sameDevice(s)) throw const TransferStopped('Not confirmed, so nothing was sent');
       await _trust(s);
     }
     a.set(TransferState.waiting, 'Waiting for ${s.peer.name} to accept');
     unawaited(Native.keepAwake(true, 'Sending to ${s.peer.name}'));
+    // Accepted, so it is on its way and need not wait on the Send page.
+    void off() {
+      final n = tray.length;
+      tray.removeWhere(items.contains);
+      if (tray.length != n) notifyListeners();
+    }
+
     try {
-      await sendItems(s, items, onProgress: a.onProgress, cancel: a.cancel);
+      await sendItems(s, items, cancel: a.cancel, onProgress: (x) {
+        off();
+        a.onProgress(x);
+      });
+      off();
       a.set(TransferState.done, 'Sent');
     } finally {
       unawaited(Native.keepAwake(false));
     }
   }
 
-  Future<Activity> _outgoing(String name, String via, List<SendItem> items, Future<SecureSession> Function() connect,
-      {bool retry = true}) async {
-    final a = Activity(name, sending: items.isNotEmpty, via: via)
-      ..items = items.length
-      ..bytes = items.fold(0, (x, y) => x + y.size);
+  /// Reconnects by itself after an interruption, and continues where it was.
+  Future<Activity> _outgoing(String name, String via, List<SendItem> items, Future<SecureSession> Function(Activity) connect,
+      {int tries = 5, String again = 'Connection lost. Trying again', String intent = ''}) async {
+    final a = Activity(name, sending: items.isNotEmpty, via: via, outgoing: items);
+    a.again = () => _outgoing(name, via, items, connect, tries: tries, again: again, intent: intent);
     _list(a);
     for (var n = 1; ; n++) {
       SecureSession? s;
       try {
         a.cancel.check();
-        s = await connect();
-        final g = await agree(s, me, send: items.isNotEmpty);
-        if (g.iSend) await _transmit(g.session, items, a);
-        if (g.peerSends) {
-          await _receive(g.session, g.iSend ? Activity(name, sending: false, via: via) : a);
-          if (a.active) a.set(TransferState.stopped, 'Declined');
-        } else if (!g.iSend) {
-          a.set(TransferState.stopped, 'Connected, but neither device had anything to send');
-        }
-        await s.close();
+        s = await connect(a);
+        a.via = s.channel.label;
+        final any = await _talk(s, items, a, via: intent, fast: _slow(s.channel));
+        if (a.active) a.set(TransferState.stopped, any ? 'Declined' : 'Connected, but neither device had anything to send');
         return a;
       } catch (e) {
         await s?.close();
-        if (e is TransferStopped || a.cancel.cancelled || e is HandshakeFailed || !retry || n == 5) {
+        if (e is TransferStopped || a.cancel.cancelled || e is HandshakeFailed || n >= tries) {
           _fail(a, e);
           return a;
         }
-        a.set(TransferState.connecting, 'Connection lost. Trying again ($n of 4)');
-        await Future<void>.delayed(Duration(seconds: 2 * n));
+        a.set(TransferState.connecting, again);
+        await Future<void>.delayed(Duration(seconds: n < 5 ? 2 * n : 10));
       }
     }
   }
 
-  Future<Activity> sendTo(Peer peer) {
-    final items = List.of(tray);
-    clearTray();
-    return _outgoing(peer.name, 'Wi-Fi', items, () async {
-      final now = peers.where((x) => x.id == peer.id).firstOrNull ?? peer;
-      return SecureSession.connect(await connectAny(now.addresses, now.port), me);
-    });
-  }
+  static bool _slow(ByteChannel c) => c.label == 'Bluetooth';
+
+  Future<Activity> sendTo(Device d) => _to(d, List.of(tray));
+
+  Future<Activity> _to(Device d, List<SendItem> items, {String intent = ''}) =>
+      _outgoing(d.name, d.net == null ? 'Bluetooth' : 'Wi-Fi', items, (_) async {
+        final now = devices.where((x) => x.id == d.id).firstOrNull ?? d;
+        final net = d.net == null ? null : now.net ?? d.net, ble = now.ble ?? d.ble, b = _ble;
+        if (net == null || net.addresses.isEmpty) {
+          if (ble == null || b == null) throw ChannelClosed('${d.name} is no longer nearby');
+          return SecureSession.connect(await b.connect(ble), me);
+        }
+        try {
+          return await SecureSession.connect(await connectAny(net.addresses, net.port), me);
+        } on HandshakeFailed {
+          rethrow;
+        } catch (_) {
+          // Networks for guests often keep devices apart. Bluetooth does not.
+          if (ble == null || b == null) rethrow;
+          return SecureSession.connect(await b.connect(ble), me);
+        }
+      }, intent: intent);
+
+  /// Fetches what a device on its Bluetooth page holds ready.
+  Future<Activity> fetchFrom(Device d) => _to(d, const [], intent: 'pull');
 
   /// After scanning a code or tapping: joins the temporary network if there is
   /// one, connects, and moves data in whichever direction the code was for.
   Future<Activity> useTicket(Ticket t) async {
     final items = t.senderShows ? <SendItem>[] : List.of(tray);
-    if (!t.senderShows) clearTray();
     var joined = false;
-    final a = await _outgoing(t.name, 'Wi-Fi', items, () async {
-      Future<SecureSession> go(Duration limit) async => SecureSession.connect(
-            await connectAny(t.addresses, t.port, timeout: limit),
-            me,
-            token: t.token,
-            expectPeer: t.publicKey,
-          );
-      if (t.ssid == null || joined) return go(const Duration(seconds: 5));
+    final a = await _outgoing(t.name, 'Wi-Fi', items, (_) async {
+      Future<SecureSession> on(ByteChannel c) => SecureSession.connect(c, me, token: t.token, expectPeer: t.publicKey);
+      Future<SecureSession> go(Duration limit) async => on(await connectAny(t.addresses, t.port, timeout: limit));
+      if (t.ssid == null || joined) {
+        try {
+          return await go(const Duration(seconds: 5));
+        } on HandshakeFailed {
+          rethrow;
+        } catch (_) {
+          final b = _ble, near = b?.byId(Discovery.shortId(t.publicKey));
+          if (near == null) rethrow;
+          return on(await b!.connect(near));
+        }
+      }
       try {
         return await go(const Duration(milliseconds: 1500));
       } on HandshakeFailed {
@@ -623,72 +828,156 @@ class AppModel extends ChangeNotifier {
     return a;
   }
 
-  Future<Activity> overBluetooth(BleFound f, {required List<SendItem> items}) =>
-      _direct(f.name, 'Bluetooth', items, () => Bluetooth.connect(f), initiator: true);
-
-  Future<Activity> _direct(String name, String via, List<SendItem> items, Future<ByteChannel> Function() open,
-      {required bool initiator, bool allowFast = true}) async {
-    final a = Activity(name, sending: items.isNotEmpty, via: via);
-    _list(a);
-    try {
-      final ch = await open();
-      // Android decides which end of a cable is in charge.
-      final first = ch is NativeUsbChannel ? ch.isHost : initiator;
-      final s = first ? await SecureSession.connect(ch, me) : await SecureSession.accept(ch, me);
-      a.peer = s.peer.name;
-      await _converse(s, items, fast: allowFast, shown: a);
-      if (a.active) a.set(TransferState.stopped, 'Declined');
-    } catch (e) {
-      _fail(a, e);
+  /// Links where both ends are equal and either can break at any time.
+  Future<void> _direct(String name, String via, List<SendItem> items, Future<ByteChannel> Function() open,
+      {required bool initiator, required bool fast, required int tries, required String again, String intent = ''}) async {
+    final a = Activity(name, sending: items.isNotEmpty, via: via, outgoing: items);
+    if (items.isNotEmpty) {
+      a.again = () => _direct(name, via, items, open, initiator: initiator, fast: fast, tries: tries, again: again, intent: intent);
     }
-    return a;
+    _list(a);
+    for (var n = 1; ; n++) {
+      SecureSession? s;
+      try {
+        a.cancel.check();
+        final stop = Completer<ByteChannel>();
+        a.cancel.onCancel(() {
+          if (!stop.isCompleted) stop.completeError(const TransferStopped('Cancelled'));
+        });
+        final ch = await Future.any([open(), stop.future]);
+        if (!stop.isCompleted) stop.complete(ch);
+        s = initiator ? await SecureSession.connect(ch, me) : await SecureSession.accept(ch, me);
+        final any = await _talk(s, items, a, fast: fast, via: intent);
+        if (a.active) a.set(TransferState.stopped, any ? 'Declined' : 'Connected, but neither device had anything to send');
+        return;
+      } catch (e) {
+        await s?.close();
+        if (e is TransferStopped || a.cancel.cancelled || n >= tries) return _fail(a, e);
+        a.set(TransferState.connecting, again);
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+    }
   }
 
   /// [reader] decides which phone reads and which answers. [everything] keeps
-  /// the whole transfer on NFC, for when there is no Wi-Fi at all.
-  Future<Activity> overNfc({required bool reader, required bool everything, required List<SendItem> items, void Function()? onTouch}) =>
-      _direct('Tapped phone', 'NFC', items,
-          () => reader ? openNfcReader(onTouch: onTouch) : openNfcCard(onTouch: onTouch),
-          initiator: reader, allowFast: !everything);
+  /// the whole transfer on NFC, for when there is no Wi-Fi at all. Nothing is
+  /// listed before the first touch.
+  Future<void> overNfc({required bool reader, required bool everything, required List<SendItem> items, required void Function() onTouch}) async {
+    Future<ByteChannel> open([void Function()? touched]) =>
+        reader ? openNfcReader(onTouch: touched) : openNfcCard(onTouch: touched);
+    ByteChannel? first = await open(onTouch);
+    await _direct('Tapped phone', 'NFC', items, () async {
+      final c = first;
+      first = null;
+      if (c != null) return c;
+      await cancelNfc();
+      return open().timeout(const Duration(seconds: 60), onTimeout: () {
+        cancelNfc();
+        throw const TransferStopped('The phones were not held together again');
+      });
+    }, initiator: reader, fast: !everything, tries: everything ? 200 : 4, again: 'Hold the phones together again to continue');
+  }
 
   // ---- cable ----
 
-  Completer<NativeUsbChannel>? _usbWait;
-  void _usbOpened(bool host) {
-    final ch = NativeUsbChannel(host);
-    if (_usbWait case final w? when !w.isCompleted) return w.complete(ch);
-    // Plugged into a computer that is running the app.
-    unawaited(() async {
-      try {
-        final out = List.of(tray);
-        await serve(ch, initiator: host, outgoing: out, allowFast: false);
-      } catch (e) {
-        debugPrint('usb: $e');
-      }
-    }());
-  }
+  MuxHost? _iphone;
 
-  Future<Activity> overCable() async {
-    final items = List.of(tray);
+  /// The device at the other end of a USB cable, whichever of the three ways
+  /// it takes to reach it. Null while nothing is connected.
+  Future<ByteChannel?> _cable() async {
+    if (Platform.isIOS) return null; // An iPhone is always the one being asked.
     if (Platform.isAndroid) {
-      return _direct('Cable', 'USB cable', items, () async {
-        final w = _usbWait = Completer();
-        await Native.call<void>('usbHost');
-        return w.future.timeout(const Duration(seconds: 60), onTimeout: () =>
-            throw ChannelClosed('No Android phone answered on the cable'));
-      }, initiator: true, allowFast: false);
+      if (_iphone case final h?) {
+        try {
+          return await h.connect();
+        } catch (_) {
+          _iphone = null;
+          await h.close();
+          rethrow;
+        }
+      }
+      switch (await Native.call<String>('usbHost')) {
+        case 'android':
+          return NativeUsbChannel(true);
+        case 'iphone':
+          final h = _iphone = await MuxHost.start(NativeUsbChannel(true));
+          return h.connect();
+      }
+      return null;
     }
     final mux = UsbMux();
     final phones = await mux.devices();
-    if (phones.isNotEmpty) {
-      return _outgoing('iPhone', 'USB cable', items, () async =>
-          SecureSession.connect(await mux.connect(phones.first), me), retry: false);
+    if (phones.isNotEmpty) return mux.connect(phones.first);
+    return UsbAccessory.open();
+  }
+
+  /// Looks for the other device and talks to it for as long as [open] says so,
+  /// or until something was moved. [started] is called once that begins.
+  Future<void> cable(List<SendItem> items, {required bool Function() open, required void Function(String) status, required void Function() started}) async {
+    while (open()) {
+      ByteChannel? ch;
+      try {
+        ch = await _cable();
+        if (ch == null) {
+          status('');
+        } else if (!open()) {
+          await ch.close();
+        } else {
+          status('Connected');
+          final s = await SecureSession.connect(ch, me).timeout(const Duration(seconds: 8),
+              onTimeout: () => throw ChannelClosed('Open the app on the other device'));
+          final a = Activity(s.peer.name, sending: items.isNotEmpty, via: 'USB cable', outgoing: items);
+          a.again = () => _cableAgain(items);
+          var shown = false;
+          void watch() {
+            if (!shown && activity.contains(a)) {
+              shown = true;
+              started();
+            }
+          }
+
+          addListener(watch);
+          try {
+            if (await _talk(s, items, a, via: 'cable')) {
+              if (shown && a.active) a.set(TransferState.stopped, 'Declined');
+              if (shown) return;
+            }
+            status('Connected to ${s.peer.name}. Choose what to send there, then Cable.');
+          } catch (e) {
+            await s.close();
+            if (!shown) rethrow;
+            if (a.active) _fail(a, e);
+            return;
+          } finally {
+            removeListener(watch);
+          }
+        }
+      } catch (e) {
+        await ch?.close();
+        status(readable(e));
+      }
+      for (var i = 0; i < 6 && open(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
     }
-    return _direct('Android phone', 'USB cable', items, () async {
-      final c = await UsbAccessory.open();
-      if (c == null) throw ChannelClosed('No phone found on the cable. Open the app on the phone and unlock it.');
-      return c;
-    }, initiator: true, allowFast: false);
+    await _iphone?.close();
+    _iphone = null;
+  }
+
+  Future<void> _cableAgain(List<SendItem> items) async {
+    final a = Activity('Cable', sending: items.isNotEmpty, via: 'USB cable', outgoing: items)..again = () => _cableAgain(items);
+    _list(a);
+    final until = DateTime.now().add(const Duration(minutes: 1));
+    var last = '';
+    await cable(items,
+        open: () => !a.cancel.cancelled && DateTime.now().isBefore(until),
+        status: (t) {
+          last = t;
+          a.set(TransferState.connecting, t.isEmpty ? 'Connect the cable' : t);
+        },
+        started: () => activity.remove(a));
+    if (activity.contains(a)) _fail(a, ChannelClosed(last.isEmpty ? 'Nothing was found on the cable' : last));
+    notifyListeners();
   }
 
   // ---- temporary network ----
@@ -739,6 +1028,8 @@ class AppModel extends ChangeNotifier {
       s.cancel();
     }
     _discovery?.stop();
+    _mdns?.stop();
+    _ble?.stop();
     _bonjour?.stop();
     _browse?.stop();
     _server?.close();
