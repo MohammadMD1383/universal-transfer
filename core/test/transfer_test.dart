@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:ffi' hide Size;
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:transfer_core/transfer_core.dart';
@@ -232,6 +234,40 @@ void main() {
     expect(Directory(p.join(dst.path, '.universal-transfer')).listSync(), isEmpty);
     await srv.close();
   });
+
+  test('files known only by an open number, or only readable in order, arrive too', () async {
+    final data = noise(9 << 20), f = File(p.join(src.path, 'x'))..writeAsBytesSync(data);
+    final libc = DynamicLibrary.process();
+    final open = libc.lookupFunction<Int32 Function(Pointer<Utf8>, Int32), int Function(Pointer<Utf8>, int)>('open');
+    final close = libc.lookupFunction<Int32 Function(Int32), int Function(int)>('close');
+    final closed = <int>[];
+    SendItem item(String name, bool number) => SendItem(
+          kind: ItemKind.file,
+          name: name,
+          size: data.length,
+          open: (start) => f.openRead(start),
+          lane: LaneSource(() async {
+            if (!number) return (path: null, fd: null);
+            final z = f.path.toNativeUtf8();
+            final fd = open(z, 0);
+            malloc.free(z);
+            return (path: null, fd: fd);
+          }, (fd) => closed.add(close(fd))),
+        );
+    final a = await who('A'), b = await who('B');
+    final got = Completer<List<ReceivedItem>>();
+    final srv = await LanServer.bind((ch) async {
+      final s = await SecureSession.accept(ch, b);
+      got.complete(await receiveItems(s, await readOffer(s), dst));
+    }, port: 0);
+    final s = await SecureSession.connect(await connectLan('127.0.0.1', srv.port), a);
+    await sendItems(s, [item('number.bin', true), item('order.bin', false)]);
+    await got.future;
+    expect(File(p.join(dst.path, 'number.bin')).readAsBytesSync(), data);
+    expect(File(p.join(dst.path, 'order.bin')).readAsBytesSync(), data);
+    expect(closed, [0]);
+    await srv.close();
+  }, testOn: 'linux || mac-os');
 
   test('the device that was connected to can send over several connections too', () async {
     final f = bigFile(30);

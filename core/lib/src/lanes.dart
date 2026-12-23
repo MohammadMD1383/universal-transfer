@@ -139,7 +139,7 @@ class LanePool {
 
   /// Sends [units] and returns those that no lane could deliver.
   Future<List<Unit>> send(List<Unit> units, Future<LaneFile> Function(int item) open) async {
-    final work = Queue.of(units);
+    final work = Queue.of(units), elsewhere = <Unit>[];
     Object? failed;
     Future<void> run(_Lane l) async {
       while (!l.ended && failed == null) {
@@ -153,6 +153,12 @@ class LanePool {
         l.queue.add(u);
         try {
           final f = await open(u.item);
+          if (f.path == null && f.fd == null) {
+            // Can only be read from start to end, which the caller does.
+            l.queue.remove(u);
+            elsewhere.add(u);
+            continue;
+          }
           l.cmd!.send((u.item, u.from, u.to, f.path, f.fd));
         } catch (e) {
           failed ??= e;
@@ -170,7 +176,7 @@ class LanePool {
 
     await Future.wait(_lanes.where((l) => l.cmd != null).map(run));
     if (failed != null) throw failed!;
-    return work.toList();
+    return [...work, ...elsewhere]..sort((a, b) => a.item != b.item ? a.item - b.item : a.from - b.from);
   }
 
   /// Completes when every lane has said that it is finished, or has broken.
