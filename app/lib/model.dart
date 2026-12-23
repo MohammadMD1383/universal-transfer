@@ -48,7 +48,9 @@ class Activity extends ChangeNotifier {
 
 /// Questions only a person can answer. The UI supplies the dialogs.
 abstract class Asker {
-  Future<bool> accept(Offer offer, SecureSession s, {required bool showCode});
+  /// With [showCode] this appears at once, before [offer] arrives, because the
+  /// person sending is looking for the code on this screen.
+  Future<bool> accept(Future<Offer> offer, SecureSession s, {required bool showCode});
   Future<bool> codeMatches(SecureSession s);
 }
 
@@ -141,7 +143,13 @@ class AppModel extends ChangeNotifier {
       return Directory(p.join((await getExternalStorageDirectory())!.path, 'Received'));
     }
     if (Platform.isIOS) return getApplicationDocumentsDirectory();
-    return await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
+    try {
+      final d = await getDownloadsDirectory();
+      if (d != null) return d;
+    } catch (_) {}
+    // Some Linux desktops have no standard folders set up.
+    final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+    return home == null ? getApplicationSupportDirectory() : Directory(p.join(home, 'Downloads'));
   }
 
   final Map<String, String> trustedNames = {};
@@ -403,14 +411,26 @@ class AppModel extends ChangeNotifier {
   };
 
   Future<void> _receive(SecureSession s, Activity a) async {
-    final o = await readOffer(s);
+    final offer = readOffer(s);
+    final showCode = !s.verified && checkCodes;
+    bool? answer;
+    if (showCode) {
+      answer = await asker.accept(offer, s, showCode: true);
+      if (!answer) {
+        // The other side may still be on its own question, so wait for it to
+        // read the answer before hanging up.
+        await rejectOffer(s);
+        await offer.timeout(const Duration(minutes: 2));
+        return;
+      }
+    }
+    final o = await offer;
     a
       ..items = o.items.length
       ..bytes = o.totalBytes;
     final key = '${s.peerId}/${o.id}';
-    final again = _approved.contains(key);
-    final ok = again || (autoAccept && s.verified) || await asker.accept(o, s, showCode: !s.verified && checkCodes);
-    if (!ok) {
+    answer ??= _approved.contains(key) || (autoAccept && s.verified) || await asker.accept(offer, s, showCode: false);
+    if (!answer) {
       await rejectOffer(s);
       return;
     }

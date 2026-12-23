@@ -21,6 +21,10 @@ abstract class ByteChannel {
   /// TLS session's certificate and is mixed into our handshake, so a
   /// man in the middle with another certificate makes the handshake fail.
   Uint8List? get tlsBinding => null;
+
+  /// A cable or a touch: being connected already proves which device it is, so
+  /// nobody has to compare codes.
+  bool get physical => false;
 }
 
 class ChannelClosed implements Exception {

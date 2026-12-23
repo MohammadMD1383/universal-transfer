@@ -73,4 +73,10 @@ void main() {
     expect(x.session.channel.tlsBinding, isNull);
     expect(y.session.channel.tlsBinding, isNull);
   });
+
+  test('moving to Wi-Fi does not skip the code check', () async {
+    final (x, y, _, _) = await run((a, b) => b.visible = true);
+    expect([x.session.verified, y.session.verified], [false, false]);
+    expect(x.session.code, y.session.code);
+  });
 }

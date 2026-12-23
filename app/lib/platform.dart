@@ -155,6 +155,8 @@ class NativeUsbChannel extends ByteChannel {
   @override
   String get label => 'USB cable';
   @override
+  bool get physical => true;
+  @override
   Stream<Uint8List> get input => _in.stream;
   @override
   Future<void> write(Uint8List d) async {

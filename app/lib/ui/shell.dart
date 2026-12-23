@@ -109,28 +109,8 @@ class DialogAsker implements Asker {
   final GlobalKey<NavigatorState> nav;
 
   @override
-  Future<bool> accept(Offer o, SecureSession s, {required bool showCode}) =>
-      _ask((c) => AlertDialog(
-        title: Text('${s.peer.name} wants to send ${describe(o.items)}'),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (final i in o.items.where((i) => !i.name.contains('/')).take(5))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(i.kind.isInline ? kindLabel(i.kind) : '${i.name}${i.size > 0 ? '  ${formatBytes(i.size)}' : ''}',
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          if (showCode) ...[
-            const SizedBox(height: 16),
-            CodeText(s.code),
-            const SizedBox(height: 8),
-            const Text('Accept only if the other screen shows the same code.'),
-          ],
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Decline')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Accept')),
-        ],
-      ));
+  Future<bool> accept(Future<Offer> offer, SecureSession s, {required bool showCode}) =>
+      _ask((c) => _AcceptDialog(offer, s, showCode));
 
   @override
   Future<bool> codeMatches(SecureSession s) => _ask((c) => AlertDialog(
@@ -148,6 +128,61 @@ class DialogAsker implements Asker {
 
   Future<bool> _ask(WidgetBuilder b) async =>
       await showDialog<bool>(context: nav.currentContext!, barrierDismissible: false, builder: b) ?? false;
+}
+
+class _AcceptDialog extends StatefulWidget {
+  const _AcceptDialog(this.offer, this.s, this.showCode);
+  final Future<Offer> offer;
+  final SecureSession s;
+  final bool showCode;
+  @override
+  State<_AcceptDialog> createState() => _AcceptDialogState();
+}
+
+class _AcceptDialogState extends State<_AcceptDialog> {
+  Offer? o;
+  bool agreed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.offer.then((x) {
+      if (!mounted) return;
+      if (agreed) return Navigator.pop(context, true);
+      setState(() => o = x);
+    }, onError: (_) {
+      if (mounted) Navigator.pop(context, true); // The caller sees the error itself.
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.s.peer.name, items = o?.items;
+    return AlertDialog(
+      title: Text(items == null ? '$name wants to send something' : '$name wants to send ${describe(items)}'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final i in (items ?? const <ItemInfo>[]).where((i) => !i.name.contains('/')).take(5))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(i.kind.isInline ? kindLabel(i.kind) : '${i.name}${i.size > 0 ? '  ${formatBytes(i.size)}' : ''}',
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        if (widget.showCode) ...[
+          const SizedBox(height: 16),
+          CodeText(widget.s.code),
+          const SizedBox(height: 8),
+          Text(agreed ? 'Now confirm on $name.' : 'Accept only if the other screen shows the same code.'),
+        ],
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Decline')),
+        FilledButton(
+          onPressed: agreed ? null : () => o == null ? setState(() => agreed = true) : Navigator.pop(context, true),
+          child: const Text('Accept'),
+        ),
+      ],
+    );
+  }
 }
 
 class CodeText extends StatelessWidget {

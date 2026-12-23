@@ -64,19 +64,29 @@ class SendItem {
     required this.open,
     this.modified,
     this.localPath,
+    this.preview,
   });
 
   factory SendItem.text(String text, {ItemKind? kind, String? title}) {
     final b = utf8.encode(text);
     final k = kind ?? kindForText(text);
-    return SendItem.bytes(b, kind: k, name: title ?? k.name);
+    return SendItem.bytes(
+      b,
+      kind: k,
+      name: title ?? k.name,
+      preview: k == ItemKind.secret || k == ItemKind.wifi
+          ? null
+          : String.fromCharCodes(text.runes.take(200)).replaceAll(RegExp(r'\s+'), ' ').trim(),
+    );
   }
 
   factory SendItem.bytes(
     Uint8List b, {
     required ItemKind kind,
     required String name,
+    String? preview,
   }) => SendItem(
+    preview: preview,
     kind: kind,
     name: name,
     size: b.length,
@@ -127,6 +137,9 @@ class SendItem {
   final int size;
   final DateTime? modified;
   final String? localPath;
+
+  /// First words of a text, for the list of things to send.
+  final String? preview;
   final Stream<List<int>> Function(int start) open;
 
   Future<Uint8List> readAll() async {

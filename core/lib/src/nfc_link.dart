@@ -86,6 +86,8 @@ class NfcReaderChannel extends ByteChannel {
   @override
   String get label => 'NFC';
   @override
+  bool get physical => true;
+  @override
   int get chunkSize => 1024;
   @override
   Stream<Uint8List> get input => _in.stream;
@@ -168,6 +170,8 @@ class NfcCardChannel extends ByteChannel {
 
   @override
   String get label => 'NFC';
+  @override
+  bool get physical => true;
   @override
   int get chunkSize => 1024;
   @override

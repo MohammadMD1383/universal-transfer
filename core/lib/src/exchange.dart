@@ -64,7 +64,13 @@ Future<Agreement> agree(
   });
   final p = await s.readJson();
   if (p['t'] != 'intent') throw const HandshakeFailed('Unexpected answer');
-  Agreement on(SecureSession x) => Agreement(x, iSend: send, peerSends: p['send'] == true, meFirst: s.initiator);
+  Agreement on(SecureSession x) {
+    // The one-time token came over [s], so the new link is only as trustworthy
+    // as [s] was: people still compare codes if they had not done so.
+    x.verified = s.verified;
+    return Agreement(x, iSend: send, peerSends: p['send'] == true, meFirst: s.initiator);
+  }
+
   if (fast == null || p['port'] == null) return on(s);
 
   Future<SecureSession> reach(List<String> ips, int port, int tries) async {

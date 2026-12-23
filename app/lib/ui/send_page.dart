@@ -204,7 +204,7 @@ class _What extends StatelessWidget {
                   maxLines: 1, overflow: TextOverflow.ellipsis),
               subtitle: Text(i.kind == ItemKind.folder
                   ? '${m.tray.where((x) => x.name.startsWith('${i.name}/') && x.kind != ItemKind.folder).length} files'
-                  : formatBytes(i.size)),
+                  : i.preview ?? formatBytes(i.size), maxLines: 2, overflow: TextOverflow.ellipsis),
               trailing: IconButton(
                 tooltip: 'Remove',
                 icon: const Icon(Icons.close_rounded),

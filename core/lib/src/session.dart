@@ -187,7 +187,7 @@ class SecureSession {
     }
 
     s.peer = DeviceInfo(clean(ph['name']), clean(ph['os']));
-    s.verified = (hello['trust'] as bool) && ph['trust'] == true;
+    s.verified = ch.physical || (hello['trust'] as bool) && ph['trust'] == true;
     return s;
   }
 
