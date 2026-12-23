@@ -1,6 +1,14 @@
 # What works where, and what is still untested
 
+Versions from before 2026-12-23 19:00 UTC do not connect to later ones: both devices
+need the same version.
+
 ## Tested by running it
+
+- Laptop and phone, final builds: a picture and a link from Android's share menu to Linux, identical. Shortly before: a film and a folder from Linux to the phone, finished with the phone's screen off.
+- Two Linux copies used by mouse and keyboard: a login, a link, a 157 MB film and a folder, chosen in the real file dialog.
+- `tools/network_test.sh`: 600 MB, a cable pulled for 24 s, the receiver killed and restarted, 3% packet loss each way, a full disk, 5,000 small files.
+- `tools/browser_test.mjs`: 15 checks of the browser page in Chrome, also two phones uploading the same name at once.
 
 - Two whole copies of the app on one network (`app/test/model_test.dart`): finding each other, confirming once, moving a file and text, declining and trying again, refusing an unconfirmed device, fetching what the other holds ready, pairing codes in both directions, history without text.
 - Two running copies of the Linux app: every screen opened, a login, a text, a 300 MB file and a folder sent, files identical.
@@ -15,12 +23,13 @@
 ## Tested only against stand-ins
 
 - iPhone on an Android phone's cable: a simulated iPhone that follows the same USB protocol, 3 MB each way.
+- Sound through the app's real player and recorder, joined by a virtual audio device.
 - iPhone on a computer's cable, NFC exchange, Bluetooth packets with losses, sound with echo and noise, choosing hotspot or shared network.
 - Being found over Bluetooth on Linux: a stand-in for the system's Bluetooth service.
 
 ## Needs real devices
 
-- Android: a second device joining the temporary network, NFC in both roles, Bluetooth, cable in both roles and with an iPhone, camera, microphone, choosing from the contacts app, location, installing an app in parts, transfers with the screen off.
+- Android: a second device joining the temporary network, NFC in both roles, Bluetooth, cable in both roles and with an iPhone, camera, microphone, choosing from the contacts app, location, installing an app in parts. Transfers with the screen off worked on the emulator, real phones save power harder.
 - iPhone and Mac: everything. The Swift code has only had a syntax check. It has never been compiled, because that needs a Mac.
 - Windows: everything. The app has never been compiled there, because that needs Windows.
 - Linux: hotspot, Bluetooth, cable and camera.
@@ -47,6 +56,8 @@
 - **An iPhone stops transfers soon after the app leaves the screen.** They continue when it is opened again.
 - **Android phone on a Windows computer's cable** needs the WinUSB driver assigned once, for example with Zadig. Without it, turn on USB tethering on the phone: the cable then acts as a network and the two find each other.
 - **iPhone share menu:** files can be opened in the app from other apps. Text and links have to be pasted, because a share extension could not be built and tried without a Mac.
+
+- **Symbolic links** inside a folder are skipped.
 
 ## Speeds to expect
 

@@ -238,8 +238,13 @@ class SecureSession {
         o += p.length;
       }
       _tx.sealFrame(b, 4);
-      // A silent device leaves a write waiting for ever.
-      await Future.any([channel.write(b), _reader.ended.then((_) => throw ChannelClosed())]);
+      // A silent device leaves a write waiting for ever. One that hangs up may
+      // well have read this first, so that alone does not make it a failure.
+      final write = channel.write(b);
+      await Future.any([
+        write,
+        _reader.ended.then((_) => write.timeout(const Duration(seconds: 3), onTimeout: () => throw ChannelClosed())),
+      ]);
     });
     _lock = run.catchError((_) {});
     return run;

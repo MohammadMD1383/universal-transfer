@@ -835,20 +835,29 @@ class AppModel extends ChangeNotifier {
 
   Future<Activity> _to(Device d, List<SendItem> items, {String intent = ''}) =>
       _outgoing(d.id, d.name, d.net == null ? 'Bluetooth' : 'Wi-Fi', items, (_) async {
+        // An address can belong to another device by now, perhaps one that is
+        // trusted too and would be sent this without a question.
+        Future<SecureSession> on(ByteChannel c) async {
+          final s = await SecureSession.connect(c, me);
+          if (d.id.startsWith('manual-') || Discovery.shortId(s.peerKey) == d.id) return s;
+          await s.close();
+          throw HandshakeFailed('${s.peer.name} answered instead of ${d.name}, so nothing was sent');
+        }
+
         final now = devices.where((x) => x.id == d.id).firstOrNull ?? d;
         final net = d.net == null ? null : now.net ?? d.net, ble = now.ble ?? d.ble, b = _ble;
         if (net == null || net.addresses.isEmpty) {
           if (ble == null || b == null) throw ChannelClosed('${d.name} is no longer nearby');
-          return SecureSession.connect(await b.connect(ble), me);
+          return on(await b.connect(ble));
         }
         try {
-          return await SecureSession.connect(await connectAny(net.addresses, net.port), me);
+          return await on(await connectAny(net.addresses, net.port));
         } on HandshakeFailed {
           rethrow;
         } catch (_) {
           // Networks for guests often keep devices apart. Bluetooth does not.
           if (ble == null || b == null) rethrow;
-          return SecureSession.connect(await b.connect(ble), me);
+          return on(await b.connect(ble));
         }
       }, intent: intent);
 

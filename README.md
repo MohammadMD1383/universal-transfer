@@ -32,7 +32,8 @@ An iPhone on the cable is reached through the system's own service on computers
 
 1. Flutter 3.50.4 (Dart 3.14).
 2. For Linux: `apt install ninja-build clang cmake libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libavahi-client-dev`.
-   To run: `libusb-1.0-0` for the cable, `network-manager` for hotspots, `bluez` for Bluetooth, `pulseaudio-utils` for sound.
+   To run: `libusb-1.0-0` for the cable, `network-manager` for hotspots, `bluez` for Bluetooth, `pulseaudio-utils` for sound,
+   `xdg-desktop-portal` with a desktop backend for choosing files.
    `install.sh` in the built folder adds the app to the menu and to "Open with".
 3. For Android: JDK 17 or later, Android SDK 36, build-tools 36.0.0, NDK 28.2.13676358, CMake 3.22.1.
 4. For Windows: Visual Studio with C++ and `libusb-1.0.dll` beside the program for the cable.
@@ -60,9 +61,15 @@ The APKs are signed with a debug key. Replace it in `app/android/app/build.gradl
 ## Test
 
 ```
-cd core && dart test
-cd app  && flutter test
+tools/test_all.sh                        # everything, about 5 minutes
+cd core && dart test                     # only the engine
+cd app  && flutter test                  # only the app
+tools/network_test.sh                    # cut cable, crash, lost packets, full disk (Linux, root)
+node tools/browser_test.mjs [folder]     # the browser page in Chrome, with screenshots (Playwright)
 ```
+
+`trouble_test.dart` in `core/test` and `app/test` holds what goes wrong in real life:
+devices that vanish, questions that overlap, names that clash, hostile senders.
 
 `app/test/light_test.dart` draws real codes, distorts them like a hand-held camera
 and reads them with the app's own scanner. `app/test/model_test.dart` runs two whole

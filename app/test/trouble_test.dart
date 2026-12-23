@@ -143,6 +143,23 @@ void main() {
     expect(a.tray.single.name, 'here.txt');
   });
 
+  test('another device at the address of the one that was tapped gets nothing', () async {
+    final (a, _) = await device('Anna');
+    final (b, _) = await device('Ben');
+    final (c, _) = await device('Cem');
+    final ben = await locate(a, 'Ben'), cem = await locate(a, 'Cem');
+    a.add([SendItem.text('hello')]);
+    await a.sendTo(cem); // now a trusted device
+    a.add([SendItem.text('for Ben')]);
+    final r = await a.sendTo(Device(ben.id, 'Old Ben', '', net: Peer('0' * 16, 'Old Ben', '', c.port, ['127.0.0.1'])));
+    // The list knows Ben's address, so take one that is not on the list at all.
+    final gone = await a.sendTo(Device('0' * 16, 'Gone', '', net: Peer('0' * 16, 'Gone', '', c.port, ['127.0.0.1'])));
+    expect((r.status, gone.state), ('Sent', TransferState.failed));
+    expect(gone.status, contains('Cem answered instead of Gone'));
+    expect(b.activity.single.received.single.text, 'for Ben');
+    expect(c.activity.length, 1);
+  });
+
   test('tapping a device twice sends once', () async {
     final (a, _) = await device('Anna');
     final (b, y) = await device('Ben');
