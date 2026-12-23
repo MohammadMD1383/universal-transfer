@@ -117,7 +117,8 @@ void main() {
     }, [await SendItem.file(f)], pause: const Duration(milliseconds: 20));
     await done.future;
     expect(tries, 3);
-    expect(resent, lessThan(1500000));
+    // Three tries, each of which can lose one piece of 1 MB.
+    expect(resent, lessThan(3100000));
     expect(File(p.join(dst.path, 'big.bin')).readAsBytesSync(), data);
   });
 
@@ -127,7 +128,7 @@ void main() {
     final a = await who('A'), b = await who('B');
     final item = await SendItem.file(f);
     final part = File(p.join(dst.path, '.universal-transfer',
-        '${a.id.substring(0, 16)}-${transferId([item.info], 'i')}', '0.part'));
+        '${a.id.substring(0, 16)}-${transferId([item.info])}', '0.part'));
     part.createSync(recursive: true);
     part.writeAsBytesSync(Uint8List(100000));
     final (x, y) = await link(a, b);
@@ -173,41 +174,132 @@ void main() {
     expect(Directory(p.join(dst.path, '.universal-transfer')).listSync(), isEmpty);
   });
 
-  test('real sockets with TLS: works, fast, and a relay in the middle fails', () async {
-    final a = await who('A'), b = await who('B');
-    final f = File(p.join(src.path, 'big.bin'));
-    final block = noise(1 << 20);
-    final sink = f.openWrite();
-    for (var i = 0; i < 200; i++) {
-      sink.add(block);
-    }
-    await sink.close();
+  /// A receiving device on a real socket.
+  Future<(LanServer, Future<List<ReceivedItem>>)> device(LocalIdentity b,
+      {bool sends = false, List<SendItem> items = const []}) async {
     final got = Completer<List<ReceivedItem>>();
-    final srv = await LanServer.bind(TlsIdentity.create(), (ch) async {
+    final srv = await LanServer.bind((ch) async {
       try {
         final s = await SecureSession.accept(ch, b);
+        if (sends) {
+          await sendItems(s, items);
+          return got.complete(const []);
+        }
         final r = await receiveItems(s, await readOffer(s), dst);
-        got.complete(r);
+        if (!got.isCompleted) got.complete(r);
       } catch (_) {}
     }, port: 0);
-    final s = await SecureSession.connect(await connectLan('127.0.0.1', srv.port), a);
-    final w = Stopwatch()..start();
-    await sendItems(s, [await SendItem.file(f)]);
-    await got.future;
-    final mbs = (200 << 20) / w.elapsedMicroseconds;
-    print('TLS loopback, both ends in one process: ${mbs.toStringAsFixed(0)} MB/s');
-    expect(File(p.join(dst.path, 'big.bin')).lengthSync(), 200 << 20);
+    return (srv, got.future);
+  }
 
-    // A relay that terminates TLS on both sides with its own certificate.
-    final mitm = await LanServer.bind(TlsIdentity.create(), (ch) async {
-      final out = await connectLan('127.0.0.1', srv.port);
-      ch.input.listen(out.write, onError: (_) {}, onDone: out.close);
-      out.input.listen(ch.write, onError: (_) {}, onDone: ch.close);
+  File bigFile(int mb) {
+    final f = File(p.join(src.path, 'big.bin'));
+    final out = f.openSync(mode: FileMode.write);
+    for (var i = 0; i < mb; i++) {
+      out.writeFromSync(noise(1 << 20, i));
+    }
+    out.closeSync();
+    return f;
+  }
+
+  test('a large file, many small ones and a text over several connections', () async {
+    final f = bigFile(100);
+    final d = Directory(p.join(src.path, 'many'))..createSync();
+    for (var i = 0; i < 300; i++) {
+      File(p.join(d.path, '$i.txt')).writeAsBytesSync(noise(i * 7, i));
+    }
+    final items = [
+      SendItem.text('hello'),
+      await SendItem.file(f),
+      ...await SendItem.folder(d),
+      SendItem.bytes(noise(700000), kind: ItemKind.file, name: 'memory.bin'),
+    ];
+    final (srv, got) = await device(await who('B'));
+    final s = await SecureSession.connect(await connectLan('127.0.0.1', srv.port), await who('A'));
+    final w = Stopwatch()..start();
+    TransferProgress? last;
+    await sendItems(s, items, onProgress: (x) => last = x);
+    final r = await got;
+    print('Several connections, both ends in one process: ${((100 << 20) / w.elapsedMicroseconds).toStringAsFixed(0)} MB/s');
+    expect(last!.fraction, 1);
+    expect(r.first.text, 'hello');
+    String sum(File f) => XxHash64.of(f.readAsBytesSync());
+    expect(sum(File(p.join(dst.path, 'big.bin'))), sum(f));
+    for (var i = 0; i < 300; i++) {
+      expect(File(p.join(dst.path, 'many', '$i.txt')).readAsBytesSync(), noise(i * 7, i));
+    }
+    expect(File(p.join(dst.path, 'memory.bin')).readAsBytesSync(), noise(700000));
+    expect(Directory(p.join(dst.path, '.universal-transfer')).listSync(), isEmpty);
+    await srv.close();
+  });
+
+  test('the device that was connected to can send over several connections too', () async {
+    final f = bigFile(30);
+    final (srv, sent) = await device(await who('B'), sends: true, items: [await SendItem.file(f)]);
+    final s = await SecureSession.connect(await connectLan('127.0.0.1', srv.port), await who('A'));
+    await receiveItems(s, await readOffer(s), dst);
+    await sent;
+    expect(XxHash64.of(File(p.join(dst.path, 'big.bin')).readAsBytesSync()), XxHash64.of(f.readAsBytesSync()));
+    await srv.close();
+  });
+
+  test('a large file continues after a break, keeping the pieces that arrived', () async {
+    final f = bigFile(120);
+    final a = await who('A');
+    final (srv, got) = await device(await who('B'));
+    var tries = 0, atBreak = 0, resumed = -1;
+    SecureSession? s;
+    await sendWithRetry(() async {
+      tries++;
+      return s = await SecureSession.connect(await connectLan('127.0.0.1', srv.port), a);
+    }, [await SendItem.file(f)], pause: const Duration(milliseconds: 300), onProgress: (x) {
+      if (tries == 1 && x.done > 60 << 20 && atBreak == 0) {
+        atBreak = x.done;
+        (s!.channel as SocketChannel).socket.destroy();
+      }
+      if (tries == 2 && resumed < 0) resumed = x.done;
+    });
+    await got;
+    expect(tries, 2);
+    expect(resumed, greaterThan(20 << 20));
+    expect(XxHash64.of(File(p.join(dst.path, 'big.bin')).readAsBytesSync()), XxHash64.of(f.readAsBytesSync()));
+    await srv.close();
+  });
+
+  test('someone in between cannot stay unnoticed', () async {
+    final a = await who('A'), b = await who('B'), evil = await who('B');
+    final (srv, _) = await device(b);
+    // It poses as B towards A. Without a ticket the codes differ...
+    final codes = <String>[];
+    final mitm = await LanServer.bind((ch) async {
+      try {
+        codes.add((await SecureSession.accept(ch, evil)).code);
+        codes.add((await SecureSession.connect(await connectLan('127.0.0.1', srv.port), evil)).code);
+      } catch (_) {}
     }, port: 0);
+    // (three goes, as two random codes are equal once in 10,000)
+    var differ = false;
+    for (var i = 0; i < 3 && !differ; i++) {
+      codes.clear();
+      final s = await SecureSession.connect(await connectLan('127.0.0.1', mitm.port), a);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      differ = codes.length == 2 && codes[1] != s.code;
+    }
+    expect(differ, true);
+    // ...and with a scanned ticket the connection is refused outright.
     await expectLater(
-      () async => SecureSession.connect(await connectLan('127.0.0.1', mitm.port), a),
+      () async => SecureSession.connect(await connectLan('127.0.0.1', mitm.port), a,
+          token: Ticket.newToken(), expectPeer: b.keys.public),
       throwsA(anything),
     );
+    // Changing one byte on the way ends the conversation.
+    final (x, y) = MemoryChannel.pair();
+    final (sx, sy) = await link(a, b, ca: x, cb: y);
+    final bad = sx.send(FrameType.data, [Uint8List(100)]);
+    await bad;
+    expect((await sy.read()).$2.length, 100);
+    x.write(Uint8List.fromList([0, 0, 0, 40, ...noise(40)])).ignore();
+    await expectLater(sy.read(), throwsA(isA<HandshakeFailed>()));
     await mitm.close();
     await srv.close();
   });

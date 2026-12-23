@@ -14,7 +14,7 @@ class Dev {
   bool canHost = false, canJoin = false, visible = false;
   static Future<Dev> make(String n) async {
     final d = Dev()..me = await who(n);
-    d.srv = await LanServer.bind(TlsIdentity.create(), (ch) async {
+    d.srv = await LanServer.bind((ch) async {
       try {
         d.arrived.complete(await SecureSession.accept(ch, d.me,
             findToken: (id) => bytesEqual(id, SecureSession.tokenId(d.token)) ? d.token : null));
@@ -55,23 +55,23 @@ void main() {
 
   test('same network: moves to Wi-Fi', () async {
     final (x, y, _, _) = await run((a, b) => b.visible = true);
-    expect(x.session.channel.tlsBinding, isNotNull);
-    expect(y.session.channel.tlsBinding, isNotNull);
+    expect(x.session.channel.host, isNotNull);
+    expect(y.session.channel.host, isNotNull);
   });
   test('initiator creates the hotspot', () async {
     final (x, _, a, b) = await run((a, b) { a.canHost = true; b.canJoin = true; });
     expect([a.hosted, b.joined], ['net', 'net/pw']);
-    expect(x.session.channel.tlsBinding, isNotNull);
+    expect(x.session.channel.host, isNotNull);
   });
   test('other side creates it when the initiator cannot', () async {
     final (x, _, a, b) = await run((a, b) { b.canHost = true; b.canJoin = true; a.canJoin = true; });
     expect([b.hosted, a.joined], ['net', 'net/pw']);
-    expect(x.session.channel.tlsBinding, isNotNull);
+    expect(x.session.channel.host, isNotNull);
   });
   test('nothing faster: stays on the first link', () async {
     final (x, y, _, _) = await run((a, b) {});
-    expect(x.session.channel.tlsBinding, isNull);
-    expect(y.session.channel.tlsBinding, isNull);
+    expect(x.session.channel.host, isNull);
+    expect(y.session.channel.host, isNull);
   });
 
   test('moving to Wi-Fi does not skip the code check', () async {

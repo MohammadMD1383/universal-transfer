@@ -88,22 +88,22 @@ Future<Agreement> agree(
     }
   }
 
-  // 1. Already on the same network?
-  if (s.initiator) {
-    onStatus?.call('Looking for a faster connection');
+  // 1. Already on the same network? Each side tries, because a firewall may
+  // let only one of them in.
+  onStatus?.call('Looking for a faster connection');
+  for (final mine in [s.initiator, !s.initiator]) {
+    if (!mine) {
+      if ((await s.readJson())['lan'] != true) continue;
+      final n = await fast.waitForPeer().timeout(const Duration(seconds: 20));
+      unawaited(s.close());
+      return on(n);
+    }
     SecureSession? n;
     try {
       n = await reach((p['ips'] as List).cast<String>(), p['port'] as int, 1);
     } catch (_) {}
     await s.sendJson({'t': 'path', 'lan': n != null});
     if (n != null) {
-      unawaited(s.close());
-      return on(n);
-    }
-  } else {
-    final m = await s.readJson();
-    if (m['lan'] == true) {
-      final n = await fast.waitForPeer().timeout(const Duration(seconds: 20));
       unawaited(s.close());
       return on(n);
     }

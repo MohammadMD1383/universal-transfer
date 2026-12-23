@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart' as h;
 import 'package:cryptography/cryptography.dart';
 import 'package:cryptography/dart.dart';
 
+import 'chacha.dart';
 import 'util.dart';
 
 /// Noise_XX_25519_ChaChaPoly_SHA256 and its psk0 variant (noiseprotocol.org).
@@ -12,46 +13,35 @@ import 'util.dart';
 /// Implemented to the letter of the specification and checked against the
 /// published test vectors in test/noise_test.dart.
 class CipherState {
-  CipherState([this._key]);
-  Uint8List? _key;
+  CipherState([Uint8List? key]) : _c = key == null ? null : ChaChaPoly(key);
+  final ChaChaPoly? _c;
   int _n = 0;
-  static final _aead = DartChacha20.poly1305Aead();
-  bool get hasKey => _key != null;
+  bool get hasKey => _c != null;
 
-  Uint8List _nonce() {
-    final b = ByteData(12)..setUint64(4, _n++, Endian.little);
-    return b.buffer.asUint8List();
+  Uint8List encrypt(List<int> ad, List<int> plain) {
+    final c = _c;
+    if (c == null) return Uint8List.fromList(plain);
+    final out = Uint8List(plain.length + ChaChaPoly.tagLength)..setAll(0, plain);
+    c.seal(_n++, out, 0, plain.length, ad: ad);
+    return out;
   }
 
-  Future<Uint8List> encrypt(List<int> ad, List<int> plain) async {
-    if (_key == null) return Uint8List.fromList(plain);
-    final box = await _aead.encrypt(
-      plain,
-      secretKey: SecretKeyData(_key!),
-      nonce: _nonce(),
-      aad: ad,
-    );
-    return concat([box.cipherText, box.mac.bytes]);
+  Uint8List decrypt(List<int> ad, Uint8List data) {
+    if (_c == null) return data;
+    return openFrame(Uint8List.fromList(data), ad: ad);
   }
 
-  Future<Uint8List> decrypt(List<int> ad, Uint8List data) async {
-    if (_key == null) return data;
-    if (data.length < 16) throw const HandshakeFailed('Message too short');
-    final cut = data.length - 16;
-    try {
-      final p = await _aead.decrypt(
-        SecretBox(
-          Uint8List.sublistView(data, 0, cut),
-          nonce: _nonce(),
-          mac: Mac(Uint8List.sublistView(data, cut)),
-        ),
-        secretKey: SecretKeyData(_key!),
-        aad: ad,
-      );
-      return p is Uint8List ? p : Uint8List.fromList(p);
-    } on SecretBoxAuthenticationError {
-      throw const HandshakeFailed('The data was altered or the keys differ');
-    }
+  /// Encrypts [b] in place from [from] to 16 bytes before its end, where the
+  /// tag goes. For large frames, to save copying them.
+  void sealFrame(Uint8List b, int from) => _c!.seal(_n++, b, from, b.length - from - ChaChaPoly.tagLength);
+
+  /// Decrypts [b] in place and returns the part without the tag.
+  Uint8List openFrame(Uint8List b, {List<int> ad = const []}) {
+    if (b.length < ChaChaPoly.tagLength) throw const HandshakeFailed('Message too short');
+    final n = b.length - ChaChaPoly.tagLength;
+    if (!_c!.open(_n, b, 0, n, ad: ad)) throw const HandshakeFailed('The data was altered or the keys differ');
+    _n++;
+    return Uint8List.sublistView(b, 0, n);
   }
 }
 
@@ -149,14 +139,14 @@ class NoiseXX {
     _c = CipherState(o[2]);
   }
 
-  Future<Uint8List> _seal(List<int> p) async {
-    final c = await _c.encrypt(_h, p);
+  Uint8List _seal(List<int> p) {
+    final c = _c.encrypt(_h, p);
     _mixHash(c);
     return c;
   }
 
-  Future<Uint8List> _open(Uint8List c) async {
-    final p = await _c.decrypt(_h, c);
+  Uint8List _open(Uint8List c) {
+    final p = _c.decrypt(_h, c);
     _mixHash(c);
     return p;
   }
@@ -178,7 +168,7 @@ class NoiseXX {
   Future<Uint8List> write1(List<int> payload) async {
     if (psk != null) _mixPsk();
     final e = await _writeE();
-    return concat([e, await _seal(payload)]);
+    return concat([e, _seal(payload)]);
   }
 
   Future<Uint8List> read1(Uint8List m) async {
@@ -192,30 +182,30 @@ class NoiseXX {
   Future<Uint8List> write2(List<int> payload) async {
     final e = await _writeE();
     _mixKey(await _e.dh(_re!));
-    final s = await _seal(staticKey.public);
+    final s = _seal(staticKey.public);
     _mixKey(await staticKey.dh(_re!));
-    return concat([e, s, await _seal(payload)]);
+    return concat([e, s, _seal(payload)]);
   }
 
   Future<Uint8List> read2(Uint8List m) async {
     if (m.length < 80) throw const HandshakeFailed('Bad handshake');
     _readE(Uint8List.sublistView(m, 0, 32));
     _mixKey(await _e.dh(_re!));
-    remoteStatic = await _open(Uint8List.sublistView(m, 32, 80));
+    remoteStatic = _open(Uint8List.sublistView(m, 32, 80));
     _mixKey(await _e.dh(remoteStatic!));
     return _open(Uint8List.sublistView(m, 80));
   }
 
   // -> s, se
   Future<Uint8List> write3(List<int> payload) async {
-    final s = await _seal(staticKey.public);
+    final s = _seal(staticKey.public);
     _mixKey(await staticKey.dh(_re!));
-    return concat([s, await _seal(payload)]);
+    return concat([s, _seal(payload)]);
   }
 
   Future<Uint8List> read3(Uint8List m) async {
     if (m.length < 48) throw const HandshakeFailed('Bad handshake');
-    remoteStatic = await _open(Uint8List.sublistView(m, 0, 48));
+    remoteStatic = _open(Uint8List.sublistView(m, 0, 48));
     _mixKey(await _e.dh(remoteStatic!));
     return _open(Uint8List.sublistView(m, 48));
   }
@@ -228,4 +218,8 @@ class NoiseXX {
     final a = CipherState(o[0]), b = CipherState(o[1]);
     return initiator ? (a, b) : (b, a);
   }
+
+  /// A further secret only the two ends know, for the extra connections of a
+  /// large transfer.
+  Uint8List export(String label) => noiseHkdf(_ck, utf8.encode('ut-export $label'), 1).first;
 }

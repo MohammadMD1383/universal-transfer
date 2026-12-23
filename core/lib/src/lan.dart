@@ -3,9 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:basic_utils/basic_utils.dart';
-
 import 'channel.dart';
+import 'lanes.dart';
 import 'noise.dart';
 import 'util.dart';
 
@@ -13,82 +12,41 @@ const int kTransferPort = 47800;
 const int kDiscoveryPort = 47801;
 final InternetAddress kMulticastGroup = InternetAddress('239.77.84.1');
 
-/// A throwaway certificate per app start. It is not what proves identity: its
-/// fingerprint is mixed into the Noise handshake, which does.
-class TlsIdentity {
-  TlsIdentity(this.context, this.fingerprint);
-  final SecurityContext context;
-  final Uint8List fingerprint;
-
-  static TlsIdentity create() {
-    final (cert, key) = createPem();
-    return fromPem(cert, key);
-  }
-
-  /// Slow part, separate so that apps can run it off the UI thread.
-  static (String cert, String key) createPem() {
-    final kp = CryptoUtils.generateEcKeyPair();
-    final csr = X509Utils.generateEccCsrPem(
-      {'CN': 'universal-transfer'},
-      kp.privateKey as ECPrivateKey,
-      kp.publicKey as ECPublicKey,
-    );
-    final cert = X509Utils.generateSelfSignedCertificate(
-      kp.privateKey,
-      csr,
-      3650,
-      notBefore: DateTime.now().subtract(const Duration(days: 2)),
-    );
-    return (cert, CryptoUtils.encodeEcPrivateKeyToPem(kp.privateKey as ECPrivateKey));
-  }
-
-  static TlsIdentity fromPem(String cert, String key) {
-    final der = base64.decode(
-      cert.replaceAll(RegExp(r'-----[^-]+-----|\s'), ''),
-    );
-    return TlsIdentity(
-      SecurityContext()
-        ..useCertificateChainBytes(utf8.encode(cert))
-        ..usePrivateKeyBytes(utf8.encode(key)),
-      sha256(der),
-    );
-  }
-}
-
-/// Accepts connections from other devices that have the app.
+/// Accepts connections from other devices that have the app. Encryption starts
+/// with the first message, in [SecureSession].
 class LanServer {
-  LanServer._(this._server, this._tls);
+  LanServer._(this._server);
   final ServerSocket _server;
-  final TlsIdentity _tls;
   int get port => _server.port;
 
-  static Future<LanServer> bind(
-    TlsIdentity tls,
-    void Function(ByteChannel) onChannel, {
-    int port = kTransferPort,
-  }) async {
+  static Future<LanServer> bind(void Function(ByteChannel) onChannel, {int port = kTransferPort}) async {
     ServerSocket srv;
     try {
-      srv = await ServerSocket.bind(InternetAddress.anyIPv4, port);
+      srv = await bindAny(port, ServerSocket.bind);
     } on SocketException {
-      srv = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+      srv = await bindAny(0, ServerSocket.bind);
     }
-    final s = LanServer._(srv, tls);
-    srv.listen((c) async {
-      final label = c.remoteAddress.address;
+    srv.listen((c) {
       try {
-        c.setOption(SocketOption.tcpNoDelay, true);
-        final sec = await SecureSocket.secureServer(c, s._tls.context)
-            .timeout(const Duration(seconds: 10));
-        onChannel(SocketChannel(sec, label, tlsBinding: s._tls.fingerprint));
+        final from = plainAddress(c.remoteAddress);
+        onChannel(SocketChannel(c, from, host: from));
       } catch (_) {
-        c.destroy();
+        c.destroy(); // hung up already
       }
     }, onError: (_) {});
-    return s;
+    return LanServer._(srv);
   }
 
   Future<void> close() => _server.close();
+}
+
+/// IPv4 callers of an IPv6 server look like ::ffff:192.168.1.5.
+String plainAddress(InternetAddress a) {
+  final r = a.rawAddress;
+  if (r.length == 16 && r[10] == 255 && r[11] == 255 && r.take(10).every((b) => b == 0)) {
+    return r.skip(12).join('.');
+  }
+  return a.address;
 }
 
 Future<ByteChannel> connectLan(
@@ -96,22 +54,8 @@ Future<ByteChannel> connectLan(
   int port, {
   Duration timeout = const Duration(seconds: 5),
 }) async {
-  final raw = await Socket.connect(host, port, timeout: timeout);
-  raw.setOption(SocketOption.tcpNoDelay, true);
-  return secureClient(raw, host);
-}
-
-Future<ByteChannel> secureClient(Socket raw, String label) async {
-  final sec = await SecureSocket.secure(
-    raw,
-    onBadCertificate: (_) => true,
-  ).timeout(const Duration(seconds: 10));
-  final cert = sec.peerCertificate;
-  if (cert == null) {
-    sec.destroy();
-    throw const HandshakeFailed('No certificate from the other device');
-  }
-  return SocketChannel(sec, label, tlsBinding: sha256(cert.der));
+  final s = await Socket.connect(host, port, timeout: timeout);
+  return SocketChannel(s, plainAddress(s.remoteAddress), host: plainAddress(s.remoteAddress));
 }
 
 /// Tries every address of a device at once and keeps the first that answers.

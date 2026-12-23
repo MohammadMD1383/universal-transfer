@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
 import 'channel.dart';
 import 'items.dart';
+import 'lanes.dart';
+import 'ranges.dart';
 import 'session.dart';
 import 'util.dart';
 
@@ -56,8 +59,9 @@ class TransferStopped implements Exception {
 }
 
 class Offer {
-  Offer(this.id, this.items);
+  Offer(this.id, this.items, [this.lanes]);
   final String id;
+  final ({Uint8List salt, int count, List<int>? ports})? lanes;
   final List<ItemInfo> items;
   int get totalBytes => items.fold(0, (a, b) => a + b.size);
   bool get hasSecret => items.any((i) => i.kind == ItemKind.secret);
@@ -65,15 +69,10 @@ class Offer {
 
 typedef OnProgress = void Function(TransferProgress p);
 
-Uint8List _dataHead(int i, int off) {
-  final h = Uint8List(12);
-  ByteData.sublistView(h)
-    ..setUint32(0, i)
-    ..setUint64(4, off);
-  return h;
-}
+const int _head = 13;
 
-/// Offers [items] and sends whatever the other side still lacks.
+/// Offers [items] and sends whatever the other side still lacks. Large files
+/// use several connections side by side when the link is a network.
 Future<void> sendItems(
   SecureSession s,
   List<SendItem> items, {
@@ -81,9 +80,9 @@ Future<void> sendItems(
   CancelToken? cancel,
 }) async {
   final infos = [for (final i in items) i.info];
-  final total = infos.fold(0, (int a, b) => a + b.size);
-  final prog = TransferProgress(total);
+  final prog = TransferProgress(infos.fold(0, (a, b) => a + b.size));
   var stopping = false;
+  LanePool? pool;
   cancel?.onCancel(() async {
     if (stopping) return;
     try {
@@ -108,6 +107,7 @@ Future<void> sendItems(
       remoteEnd = e;
     } finally {
       if (remoteEnd != null) control.addError(remoteEnd!);
+      unawaited(pool?.close());
       unawaited(control.close());
     }
   }();
@@ -117,89 +117,161 @@ Future<void> sendItems(
     return answers.current;
   }
 
+  void check() {
+    cancel?.check();
+    if (remoteEnd != null) throw remoteEnd!;
+  }
+
+  void moved(int n) {
+    prog.done += n;
+    onProgress?.call(prog);
+  }
+
+  /// One stretch of one item over the main connection, in pieces that each
+  /// carry their own checksum.
+  final chunk = s.channel.chunkSize, unit = (chunk * 16).clamp(1024, kUnit);
+  Future<void> stretch(int i, int from, int to) async {
+    final it = items[i];
+    prog.current = it.name;
+    var at = from, start = from;
+    var sum = XxHash64();
+    final changed = TransferStopped('"${it.name}" changed while it was being sent');
+    await for (final d in _cut(it.open(from), to - from, chunk)) {
+      check();
+      final end = at + d.length;
+      if (end > to) throw changed;
+      final last = end == to || end - start >= unit;
+      final head = Uint8List(_head);
+      writeHead(head, 0, (at == start ? kFirst : 0) | (last ? kLast : 0), i, at);
+      sum.add(d);
+      await s.send(FrameType.data, [head, d, if (last) sumBytes(sum)]);
+      if (last) {
+        start = end;
+        sum = XxHash64();
+      }
+      at = end;
+      moved(d.length);
+    }
+    if (at != to) throw changed;
+  }
+
   try {
+    // The side that was connected to is known to be reachable, so it listens.
+    final fit = [for (final i in items) i.lane != null && i.size > 0];
+    var heavy = 0, many = 0;
+    for (var i = 0; i < items.length; i++) {
+      if (fit[i]) {
+        heavy += items[i].size;
+        many++;
+      }
+    }
+    final salt = randomBytes(16);
+    var lanes = s.channel.host != null && (heavy >= kUnit || many >= 50) ? laneCount() : 0;
+    if (lanes > 0 && !s.initiator) {
+      pool = await LanePool.start(sending: true, secret: s.secret(salt), count: lanes);
+      if (pool.ports.isEmpty) lanes = 0;
+    }
     await s.sendJson({
       't': 'offer',
-      'id': transferId(infos, s.initiator ? 'i' : 'r'),
+      'id': transferId(infos),
       'items': infos,
+      if (lanes > 0) 'lanes': {'salt': hex(salt), 'n': lanes, 'ports': ?pool?.ports},
     });
     final a = await answer();
     if (a['t'] == 'reject') {
       throw TransferStopped('${a['why'] ?? 'Declined on the other device'}');
     }
-    final offsets = (a['have'] as Map).map(
-      (k, v) => MapEntry(int.parse(k as String), v as int),
-    );
-    prog.resumedAt(offsets.values.fold(0, (x, y) => x + y));
+    Map<int, Ranges> need(Object? j) => {
+      for (final e in (j! as Map<String, dynamic>).entries)
+        if (int.parse(e.key) case final i when i >= 0 && i < items.length && items[i].kind != ItemKind.folder)
+          i: Ranges((e.value as List).cast<int>()),
+    };
+    final have = need(a['have']);
+    prog.resumedAt(have.entries.fold(0, (x, e) => x + min(e.value.covered, items[e.key].size)));
     onProgress?.call(prog);
 
-    Future<void> sendOne(int i, int start) async {
-      final it = items[i];
-      if (it.kind == ItemKind.folder) return;
-      prog.current = it.name;
-      final sum = XxHash64();
-      var off = 0;
-      final chunk = s.channel.chunkSize;
-      final limit = it.size;
-      final hold = BytesBuilder(copy: false);
-      Future<void> flush(bool all) async {
-        while (hold.length >= chunk || (all && hold.length > 0)) {
-          final b = hold.takeBytes();
-          var o = 0;
-          while (b.length - o >= chunk || (all && o < b.length)) {
-            cancel?.check();
-            if (remoteEnd != null) throw remoteEnd!;
-            final n = b.length - o < chunk ? b.length - o : chunk;
-            final part = Uint8List.sublistView(b, o, o + n);
-            sum.add(part);
-            if (off + n > start) {
-              final skip = start > off ? start - off : 0;
-              final d = Uint8List.sublistView(part, skip);
-              await s.send(FrameType.data, [_dataHead(i, off + skip), d]);
-              prog.done += d.length;
-              onProgress?.call(prog);
-            }
-            off += n;
-            o += n;
-          }
-          if (o < b.length) {
-            hold.add(Uint8List.sublistView(b, o));
-            break;
-          }
-        }
+    if (a['lanes'] case final Map<String, dynamic> l when lanes > 0) {
+      if (s.initiator) {
+        final ports = (l['ports'] as List).cast<int>().take(8).toList();
+        pool = await LanePool.start(
+            sending: true, secret: s.secret(salt), count: ports.length, host: s.channel.host, ports: ports);
       }
-
-      await for (final c in it.open(0)) {
-        hold.add(c is Uint8List ? c : Uint8List.fromList(c));
-        await flush(false);
-        if (off + hold.length > limit) break;
-      }
-      await flush(true);
-      if (off != it.size) {
-        throw TransferStopped('"${it.name}" changed while it was being sent');
-      }
-      await s.sendJson({'t': 'end', 'i': i, 'sum': sum.hexDigest()});
+      lanes = await pool!.connected();
+    } else {
+      lanes = 0;
     }
 
+    final side = <Unit>[], main = <Unit>[];
     for (var i = 0; i < items.length; i++) {
-      await sendOne(i, offsets[i] ?? 0);
+      if (items[i].kind == ItemKind.folder) continue;
+      final gaps = (have[i] ?? Ranges()).missing(items[i].size).toList();
+      for (var g = 0; g < gaps.length; g += 2) {
+        if (lanes == 0 || !fit[i]) {
+          main.add(Unit(i, gaps[g], gaps[g + 1]));
+          continue;
+        }
+        for (var at = gaps[g]; at < gaps[g + 1]; at += kUnit) {
+          side.add(Unit(i, at, min(at + kUnit, gaps[g + 1])));
+        }
+      }
+    }
+
+    Future<List<Unit>> onLanes() async {
+      if (side.isEmpty) return const [];
+      final left = <int, int>{}, opened = <int, Future<LaneFile>>{};
+      for (final u in side) {
+        left[u.item] = (left[u.item] ?? 0) + 1;
+      }
+      Future<void> release(int i) async {
+        final f = opened.remove(i);
+        if (f != null) items[i].lane!.close((await f).fd);
+      }
+
+      pool!
+        ..onBytes = moved
+        ..onUnit = (u, _) {
+          prog.current = items[u.item].name;
+          if ((left[u.item] = left[u.item]! - 1) == 0) release(u.item).ignore();
+        };
+      try {
+        return await pool.send(side, (i) => opened[i] ??= items[i].lane!.open());
+      } finally {
+        for (final i in opened.keys.toList()) {
+          release(i).ignore();
+        }
+      }
+    }
+
+    Future<void> onMain(List<Unit> l) async {
+      for (final u in l) {
+        await stretch(u.item, u.from, u.to);
+      }
+    }
+
+    final rest = onLanes();
+    await Future.wait([rest, onMain(main)], eagerError: true);
+    await onMain(await rest);
+    for (final i in items) {
+      if (await i.changed()) throw TransferStopped('"${i.name}" changed while it was being sent');
     }
     await s.sendJson({'t': 'all'});
     for (var round = 0; ; round++) {
       final r = await answer();
       if (r['t'] == 'done') break;
-      final bad = (r['bad'] as List).cast<int>();
       if (round == 3) {
         throw const TransferStopped('Some files kept failing the checksum');
       }
-      for (final i in bad) {
-        prog.done -= items[i].size;
-        await sendOne(i, 0);
+      for (final e in need(r['need']).entries) {
+        prog.done -= e.value.covered;
+        final l = e.value.toList();
+        for (var g = 0; g < l.length; g += 2) {
+          await stretch(e.key, l[g], min(l[g + 1], items[e.key].size));
+        }
       }
       await s.sendJson({'t': 'all'});
     }
     stopping = true;
-    prog.done = total;
+    prog.done = prog.total;
     onProgress?.call(prog);
     await reading;
   } catch (e) {
@@ -208,8 +280,33 @@ Future<void> sendItems(
     rethrow;
   } finally {
     stopping = true;
+    unawaited(pool?.close());
     await answers.cancel();
   }
+}
+
+/// Repacks [src] into pieces of [size] and stops after [limit] bytes. Anything
+/// beyond the limit comes out as one byte too many, so that it is noticed.
+Stream<Uint8List> _cut(Stream<List<int>> src, int limit, int size) async* {
+  var hold = Uint8List(min(size, limit));
+  var n = 0, left = limit;
+  await for (final c in src) {
+    for (var o = 0; o < c.length;) {
+      if (left == 0) return;
+      final k = min(c.length - o, hold.length - n);
+      hold.setRange(n, n + k, c, o);
+      n += k;
+      o += k;
+      if (n == hold.length) {
+        yield hold;
+        left -= n;
+        hold = Uint8List(min(size, left));
+        n = 0;
+      }
+    }
+    if (left == 0) return;
+  }
+  if (n > 0) yield Uint8List.sublistView(hold, 0, n);
 }
 
 Future<Offer> readOffer(SecureSession s) async {
@@ -231,14 +328,19 @@ Future<Offer> readOffer(SecureSession s) async {
       throw const FormatException('Text item too large');
     }
   }
-  return Offer(id, items);
+  final l = m['lanes'] as Map<String, dynamic>?;
+  final ports = (l?['ports'] as List?)?.cast<int>().take(8).toList();
+  return Offer(id, items, l == null
+      ? null
+      : (salt: unhex(l['salt'] as String), count: ports?.length ?? (l['n'] as int).clamp(1, 8), ports: ports));
 }
 
 Future<void> rejectOffer(SecureSession s, [String? why]) =>
     s.sendJson({'t': 'reject', if (why != null) 'why': why});
 
 /// Accepts [offer] into [folder]. Unfinished files stay in a hidden folder and
-/// continue from where they stopped when the same transfer is offered again.
+/// continue from where they stopped when the same transfer is offered again,
+/// also over another kind of connection.
 Future<List<ReceivedItem>> receiveItems(
   SecureSession s,
   Offer offer,
@@ -247,6 +349,7 @@ Future<List<ReceivedItem>> receiveItems(
   CancelToken? cancel,
 }) async {
   var over = false;
+  LanePool? pool;
   cancel?.onCancel(() async {
     if (over) return;
     try {
@@ -258,111 +361,137 @@ Future<List<ReceivedItem>> receiveItems(
     p.join(folder.path, '.universal-transfer', '${s.peerId.substring(0, 16)}-${offer.id}'),
   );
   final items = offer.items;
-  final have = <String, int>{};
-  final sums = <int, XxHash64>{};
-  final memory = <int, BytesBuilder>{};
-  final got = <int, int>{};
+  final memory = <int, Uint8List>{};
+  final got = [for (final _ in items) Ranges()];
   File part(int i) => File(p.join(tmp.path, '$i.part'));
-  RandomAccessFile? out;
+  final journal = File(p.join(tmp.path, 'arrived'));
+  RandomAccessFile? log, out;
   var openIndex = -1;
-  final verified = <int>{};
 
   try {
     await tmp.create(recursive: true);
-    for (var i = 0; i < items.length; i++) {
-      got[i] = 0;
-      sums[i] = XxHash64();
-      if (items[i].kind.isInline) {
-        memory[i] = BytesBuilder(copy: false);
-      } else if (items[i].kind != ItemKind.folder && await part(i).exists()) {
-        final n = await part(i).length();
-        if (n > items[i].size) {
-          await part(i).delete();
-        } else {
-          if (n > 0) have['$i'] = n;
-          got[i] = n;
-          await for (final c in part(i).openRead()) {
-            sums[i]!.add(c is Uint8List ? c : Uint8List.fromList(c));
-          }
-        }
+    // Every piece that arrived and passed its checksum is one line here.
+    if (await journal.exists()) {
+      for (final l in await journal.readAsLines()) {
+        final v = l.split(' ').map(int.tryParse).toList();
+        if (v.length != 3 || v.contains(null)) continue; // cut off mid-line
+        final (i, from, to) = (v[0]!, v[1]!, v[2]!);
+        if (i < items.length && from >= 0 && from < to && to <= items[i].size) got[i].add(from, to);
       }
     }
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].kind.isInline) {
+        memory[i] = Uint8List(items[i].size);
+      } else if (!got[i].isEmpty && (!await part(i).exists() || await part(i).length() < got[i].toList().last)) {
+        got[i] = Ranges();
+      }
+    }
+    log = await journal.open(mode: FileMode.append);
+    log.writeStringSync('\n');
     final prog = TransferProgress(offer.totalBytes)
-      ..resumedAt(have.values.fold(0, (a, b) => a + b));
+      ..resumedAt(got.fold(0, (a, r) => a + r.covered));
     onProgress?.call(prog);
-    await s.sendJson({'t': 'accept', 'have': have});
+    void moved(int n) {
+      prog.done += n;
+      onProgress?.call(prog);
+    }
 
-    final bad = <int>{};
+    void arrived(int i, int from, int to) {
+      got[i].add(from, to);
+      if (memory[i] == null) log!.writeStringSync('$i $from $to\n');
+    }
+
+    final l = offer.lanes;
+    if (l != null && s.channel.host != null) {
+      pool = await LanePool.start(
+        sending: false,
+        secret: s.secret(l.salt),
+        count: min(laneCount(), l.count),
+        host: s.initiator ? s.channel.host : null,
+        ports: s.initiator ? l.ports : null,
+        partFolder: tmp.path,
+      )
+        ..onBytes = moved
+        ..onUnit = (u, good) {
+          if (u.item >= items.length || memory[u.item] != null || u.to > items[u.item].size) return;
+          prog.current = items[u.item].name;
+          good ? arrived(u.item, u.from, u.to) : moved(u.from - u.to);
+        };
+    }
+    await s.sendJson({
+      't': 'accept',
+      'have': {
+        for (var i = 0; i < items.length; i++)
+          if (!got[i].isEmpty) '$i': got[i].toList(),
+      },
+      if (pool != null) 'lanes': {if (!s.initiator) 'ports': pool.ports},
+    });
+
+    var item = -1, from = 0, next = 0;
+    var sum = XxHash64();
     loop:
     while (true) {
       cancel?.check();
       final (type, b) = await s.read();
       if (type == FrameType.data) {
-        if (b.length < 12) throw const FormatException('Bad data frame');
+        if (b.length < _head) throw const FormatException('Bad data frame');
         final v = ByteData.sublistView(b);
-        final i = v.getUint32(0), off = v.getUint64(4);
-        final d = Uint8List.sublistView(b, 12);
-        if (i >= items.length ||
-            off != got[i] ||
-            off + d.length > items[i].size) {
+        final flags = v.getUint8(0), i = v.getUint32(1), off = v.getUint64(5);
+        final last = flags & kLast != 0;
+        final end = b.length - (last ? 8 : 0);
+        if (end < _head || i >= items.length || items[i].kind == ItemKind.folder) {
+          throw const FormatException('Bad data frame');
+        }
+        if (flags & kFirst != 0) {
+          item = i;
+          from = next = off;
+          sum = XxHash64();
+        }
+        final d = Uint8List.sublistView(b, _head, end);
+        if (i != item || off != next || off + d.length > items[i].size) {
           throw const FormatException('Data out of order');
         }
         prog.current = items[i].name;
-        if (memory[i] != null) {
-          memory[i]!.add(Uint8List.fromList(d));
+        if (memory[i] case final m?) {
+          m.setAll(off, d);
         } else {
           if (openIndex != i) {
             await out?.close();
             out = await part(i).open(mode: FileMode.append);
             openIndex = i;
           }
-          await out!.writeFrom(d);
+          await out!.setPosition(off);
+          await out.writeFrom(d);
         }
-        sums[i]!.add(d);
-        got[i] = off + d.length;
-        prog.done += d.length;
-        onProgress?.call(prog);
+        sum.add(d);
+        next = off + d.length;
+        moved(d.length);
+        if (last) {
+          v.getUint64(end) == sum.digest() ? arrived(i, from, next) : moved(from - next);
+          item = -1;
+        }
         continue;
       }
       final m = jsonDecode(utf8.decode(b)) as Map<String, dynamic>;
       switch (m['t']) {
-        case 'end':
-          final i = m['i'] as int;
-          if (openIndex == i) {
-            await out?.close();
-            out = null;
-            openIndex = -1;
-          }
-          if (got[i] == items[i].size && sums[i]!.hexDigest() == m['sum']) {
-            verified.add(i);
-          } else {
-            bad.add(i);
-            prog.done -= got[i]!;
-            got[i] = 0;
-            sums[i] = XxHash64();
-            memory[i]?.clear();
-            if (memory[i] == null && await part(i).exists()) {
-              await part(i).delete();
-            }
-          }
         case 'all':
-          if (bad.isNotEmpty) {
-            await s.sendJson({'t': 'again', 'bad': bad.toList()});
-            bad.clear();
-            continue;
-          }
-          for (var i = 0; i < items.length; i++) {
-            if (items[i].kind != ItemKind.folder && !verified.contains(i)) {
-              throw const FormatException('Transfer ended early');
-            }
-          }
-          break loop;
+          await pool?.drained().timeout(const Duration(seconds: 20), onTimeout: () {});
+          final need = {
+            for (var i = 0; i < items.length; i++)
+              if (items[i].kind != ItemKind.folder && got[i].covered < items[i].size)
+                '$i': got[i].missing(items[i].size).toList(),
+          };
+          if (need.isEmpty) break loop;
+          await s.sendJson({'t': 'again', 'need': need});
         case 'cancel':
           throw const TransferStopped('Stopped on the other device');
         default:
           throw const FormatException('Unexpected message');
       }
     }
+    await out?.close();
+    await pool?.close();
+    await log.close();
 
     // Everything is verified: move it into place. Top-level names that already
     // exist get " (1)", and all entries of one folder follow the same rename.
@@ -371,7 +500,7 @@ Future<List<ReceivedItem>> receiveItems(
     for (var i = 0; i < items.length; i++) {
       final it = items[i];
       if (memory[i] != null) {
-        result.add(ReceivedItem(it.kind, it.name, it.size, bytes: memory[i]!.toBytes()));
+        result.add(ReceivedItem(it.kind, it.name, it.size, bytes: memory[i]));
         continue;
       }
       final rel = safeRelativePath(it.name).split('/');
@@ -408,7 +537,11 @@ Future<List<ReceivedItem>> receiveItems(
     onProgress?.call(prog);
     return result;
   } catch (e) {
-    await out?.close();
+    try {
+      await pool?.close();
+      await out?.close();
+      await log?.close();
+    } catch (_) {} // already closed
     if (cancel?.cancelled ?? false) {
       over = true;
       if (await tmp.exists()) await tmp.delete(recursive: true);

@@ -69,7 +69,7 @@ void main() {
     final done = Completer<void>();
     final b = await who('phone');
     final dst = Directory.systemTemp.createTempSync('utu');
-    final phone = await LanServer.bind(TlsIdentity.create(), (ch) async {
+    final phone = await LanServer.bind((ch) async {
       final s = await SecureSession.accept(ch, b);
       await receiveItems(s, await readOffer(s), dst);
       done.complete();

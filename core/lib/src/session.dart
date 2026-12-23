@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'chacha.dart';
 import 'channel.dart';
 import 'noise.dart';
 import 'util.dart';
@@ -38,11 +39,13 @@ class SecureSession {
     this.initiator,
     this.peerKey,
     this.usedTicket,
+    this._export,
   );
 
   final ByteChannel channel;
   final ChannelReader _reader;
   final CipherState _tx, _rx;
+  final Uint8List _export;
   final bool initiator;
   final Uint8List peerKey;
 
@@ -65,8 +68,7 @@ class SecureSession {
   static Uint8List _psk(Uint8List token) =>
       sha256([...utf8.encode('ut-psk'), ...token]);
 
-  static Uint8List _prologue(Uint8List hello, ByteChannel ch) =>
-      concat([utf8.encode('UniversalTransfer/1'), hello, ch.tlsBinding ?? []]);
+  static Uint8List _prologue(Uint8List hello) => concat([utf8.encode('UniversalTransfer/2'), hello]);
 
   /// Device that opened the connection. Pass [token] and [expectPeer] from a
   /// ticket when there is one.
@@ -86,7 +88,7 @@ class SecureSession {
     final n = NoiseXX(
       initiator: true,
       staticKey: me.keys,
-      prologue: _prologue(hello, ch),
+      prologue: _prologue(hello),
       psk: token == null ? null : _psk(token),
     );
     await _sendRaw(ch, concat([hello, await n.write1(const [])]));
@@ -120,7 +122,7 @@ class SecureSession {
     final n = NoiseXX(
       initiator: false,
       staticKey: me.keys,
-      prologue: _prologue(hello, ch),
+      prologue: _prologue(hello),
       psk: token == null ? null : _psk(token),
     );
     await n.read1(Uint8List.sublistView(m, cut));
@@ -152,7 +154,7 @@ class SecureSession {
     bool ticket,
   ) async {
     final (tx, rx) = n.split();
-    final s = SecureSession._(ch, r, tx, rx, n.initiator, n.remoteStatic!, ticket);
+    final s = SecureSession._(ch, r, tx, rx, n.initiator, n.remoteStatic!, ticket, n.export('session'));
     // Commit, answer, reveal: neither side (nor anyone in between) can steer
     // the code, so a four-digit match leaves a 1 in 10,000 chance per attempt.
     final nonce = randomBytes(16);
@@ -201,15 +203,17 @@ class SecureSession {
 
   Future<void> send(FrameType t, List<Uint8List> parts) {
     final run = _lock.then((_) async {
-      final plain = concat([[t.index], ...parts]);
-      // TLS already encrypts this link natively and the handshake is bound to
-      // it, so encrypting twice would only slow large files down.
-      final body = channel.tlsBinding != null
-          ? plain
-          : await _tx.encrypt(const [], plain);
-      final head = Uint8List(4);
-      ByteData.sublistView(head).setUint32(0, body.length);
-      await channel.write(concat([head, body]));
+      final n = parts.fold(1, (int a, p) => a + p.length);
+      final b = Uint8List(4 + n + ChaChaPoly.tagLength);
+      ByteData.sublistView(b).setUint32(0, b.length - 4);
+      b[4] = t.index;
+      var o = 5;
+      for (final p in parts) {
+        b.setAll(o, p);
+        o += p.length;
+      }
+      _tx.sealFrame(b, 4);
+      await channel.write(b);
     });
     _lock = run.catchError((_) {});
     return run;
@@ -218,13 +222,16 @@ class SecureSession {
   Future<Frame> read() async {
     final len = ByteData.sublistView(await _reader.read(4)).getUint32(0);
     if (len < 1 || len > _maxFrame) throw const HandshakeFailed('Bad frame size');
-    var b = await _reader.read(len);
-    if (channel.tlsBinding == null) b = await _rx.decrypt(const [], b);
+    // A copy of its own, because it is decrypted in place.
+    final b = _rx.openFrame(Uint8List.fromList(await _reader.read(len)));
     if (b.isEmpty || b[0] >= FrameType.values.length) {
       throw const HandshakeFailed('Unknown frame');
     }
     return (FrameType.values[b[0]], Uint8List.sublistView(b, 1));
   }
+
+  /// A key only these two devices know, different for every [salt].
+  Uint8List secret(Uint8List salt) => noiseHkdf(_export, salt, 1).first;
 
   Future<void> sendJson(Map<String, dynamic> m) =>
       send(FrameType.control, [utf8.encode(jsonEncode(m))]);

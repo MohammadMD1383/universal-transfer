@@ -1,4 +1,7 @@
 export 'src/channel.dart';
+export 'src/chacha.dart';
+export 'src/lanes.dart' show LaneFile, laneCount;
+export 'src/ranges.dart';
 export 'src/items.dart';
 export 'src/lan.dart';
 export 'src/noise.dart';

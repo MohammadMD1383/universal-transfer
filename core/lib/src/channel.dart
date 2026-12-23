@@ -17,10 +17,9 @@ abstract class ByteChannel {
   /// Data bytes per frame that suit this link.
   int get chunkSize => 64 * 1024;
 
-  /// Set when the link itself encrypts (TLS). The value identifies this exact
-  /// TLS session's certificate and is mixed into our handshake, so a
-  /// man in the middle with another certificate makes the handshake fail.
-  Uint8List? get tlsBinding => null;
+  /// The other device's address, when this is a network connection beside
+  /// which more can be opened.
+  String? get host => null;
 
   /// A cable or a touch: being connected already proves which device it is, so
   /// nobody has to compare codes.
@@ -109,19 +108,15 @@ class ChannelReader {
 }
 
 class SocketChannel extends ByteChannel {
-  SocketChannel(this.socket, this.label, {this.tlsBinding}) {
-    if (socket is! SecureSocket) {
-      try {
-        socket.setOption(SocketOption.tcpNoDelay, true);
-      } catch (_) {}
-    }
+  SocketChannel(this.socket, this.label, {this.host}) {
+    socket.setOption(SocketOption.tcpNoDelay, true);
     socket.done.catchError((_) {});
   }
   final Socket socket;
   @override
   final String label;
   @override
-  final Uint8List? tlsBinding;
+  final String? host;
   @override
   int get chunkSize => 256 * 1024;
   @override

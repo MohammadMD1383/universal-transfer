@@ -54,6 +54,18 @@ ItemKind kindForText(String t) {
   return ItemKind.text;
 }
 
+/// Where a lane can read a file: by path, or by the number of a file that the
+/// system has already opened for us (Android).
+class LaneSource {
+  LaneSource(this.open, [this._close]);
+  LaneSource.path(String path) : open = (() async => (path: path, fd: null)), _close = null;
+  final Future<({String? path, int? fd})> Function() open;
+  final void Function(int fd)? _close;
+  void close(int? fd) {
+    if (fd != null) _close?.call(fd);
+  }
+}
+
 /// One entry of an outgoing transfer. A folder is expanded into its files plus
 /// one `folder` entry per directory, so empty folders survive.
 class SendItem {
@@ -65,7 +77,8 @@ class SendItem {
     this.modified,
     this.localPath,
     this.preview,
-  });
+    LaneSource? lane,
+  }) : lane = lane ?? (localPath == null ? null : LaneSource.path(localPath));
 
   factory SendItem.text(String text, {ItemKind? kind, String? title}) {
     final b = utf8.encode(text);
@@ -142,6 +155,16 @@ class SendItem {
   final String? preview;
   final Stream<List<int>> Function(int start) open;
 
+  /// Lets another isolate read the bytes, which is much faster for large files.
+  final LaneSource? lane;
+
+  /// The file on disk is no longer the one that was offered.
+  Future<bool> changed() async {
+    if (localPath == null || kind == ItemKind.folder) return false;
+    final st = await File(localPath!).stat();
+    return st.size != size || (modified != null && st.modified != modified);
+  }
+
   Future<Uint8List> readAll() async {
     final b = BytesBuilder();
     await for (final c in open(0)) {
@@ -195,5 +218,4 @@ class ReceivedItem {
   String get text => utf8.decode(bytes ?? const [], allowMalformed: true);
 }
 
-String transferId(List<ItemInfo> items, String salt) =>
-    XxHash64.of(utf8.encode('$salt|${jsonEncode(items)}'));
+String transferId(List<ItemInfo> items) => XxHash64.of(utf8.encode(jsonEncode(items)));

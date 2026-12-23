@@ -76,6 +76,7 @@ class UsbMux {
     late final StreamSubscription<Uint8List> sub;
     final got = BytesBuilder();
     final ready = Completer<void>();
+    var early = Uint8List(0);
     sub = s.listen((d) {
       if (ready.isCompleted) return;
       got.add(d);
@@ -83,7 +84,8 @@ class UsbMux {
       if (b.length < 16) return;
       final n = ByteData.sublistView(b).getUint32(0, Endian.little);
       if (b.length < n) return;
-      sub.pause(); // TLS takes the socket over from here
+      sub.pause(); // from here on it is a plain connection to the app
+      early = Uint8List.sublistView(b, n);
       final num = RegExp(r'<key>Number</key>\s*<integer>(\d+)').firstMatch(utf8.decode(b.sublist(16, n)))?[1];
       num == '0'
           ? ready.complete()
@@ -103,29 +105,24 @@ class UsbMux {
       s.destroy();
       rethrow;
     }
-    return bridgeTls(s, sub, 'USB cable');
+    return _MuxChannel(s, sub, early);
   }
 }
 
-/// A socket that already carried another protocol cannot be upgraded to TLS
-/// in place, so it is relayed through a loopback connection that can.
-Future<ByteChannel> bridgeTls(Socket s, StreamSubscription<Uint8List> sub, String label) async {
-  final srv = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-  final client = Socket.connect(InternetAddress.loopbackIPv4, srv.port);
-  final inner = await srv.first;
-  final outer = await client;
-  if (inner.remotePort != outer.port) {
-    inner.destroy();
-    outer.destroy();
-    s.destroy();
-    throw ChannelClosed();
+/// A socket that carried the USB service's own messages first.
+class _MuxChannel extends SocketChannel {
+  _MuxChannel(Socket s, StreamSubscription<Uint8List> sub, Uint8List early) : super(s, 'USB cable') {
+    if (early.isNotEmpty) _in.add(early);
+    sub
+      ..onData(_in.add)
+      ..onDone(_in.close)
+      ..onError((Object _) => _in.close());
+    _in
+      ..onListen = sub.resume
+      ..onPause = sub.pause
+      ..onResume = sub.resume;
   }
-  sub
-    ..onData(inner.add)
-    ..onDone(inner.destroy)
-    ..onError((_) => inner.destroy())
-    ..resume();
-  inner.done.catchError((_) {});
-  unawaited(s.addStream(inner).then((_) => s.close()).catchError((_) => s.destroy()));
-  return secureClient(outer, label);
+  final StreamController<Uint8List> _in = StreamController();
+  @override
+  Stream<Uint8List> get input => _in.stream;
 }

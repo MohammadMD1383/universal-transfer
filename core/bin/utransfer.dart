@@ -59,7 +59,7 @@ void _bar(TransferProgress p) {
 }
 
 Future<void> _receive(LocalIdentity me, Directory dir) async {
-  final srv = await LanServer.bind(TlsIdentity.create(), (ch) async {
+  final srv = await LanServer.bind((ch) async {
     try {
       final s = await SecureSession.accept(ch, me);
       final a = await agree(s, me, send: false);
