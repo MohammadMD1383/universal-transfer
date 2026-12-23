@@ -109,6 +109,14 @@ class _ReceivedViewState extends State<ReceivedView> {
   }
 
   Future<void> _open(String target) async {
+    if (target.startsWith('content:')) {
+      try {
+        await Native.call<void>('openLink', {'url': target});
+      } catch (e) {
+        if (mounted) toast(context, AppModel.readable(e));
+      }
+      return;
+    }
     final r = await OpenFilex.open(target);
     if (r.type != ResultType.done && mounted) toast(context, 'No app here can open this.');
   }
@@ -147,7 +155,7 @@ class _ReceivedViewState extends State<ReceivedView> {
             TextButton(
               onPressed: () async {
                 try {
-                  await widget.m.joinWifi(wifi.$1, wifi.$2);
+                  await widget.m.saveWifi(wifi.$1, wifi.$2);
                 } catch (e) {
                   if (context.mounted) toast(context, 'Could not join: ${AppModel.readable(e)}');
                 }

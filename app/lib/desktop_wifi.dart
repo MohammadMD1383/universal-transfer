@@ -57,7 +57,7 @@ class DesktopWifi {
     } catch (_) {}
   }
 
-  static Future<void> join(String ssid, String pass) async {
+  static Future<void> join(String ssid, String pass, {bool keep = false}) async {
     if (Platform.isLinux) {
       await _run('nmcli', ['device', 'wifi', 'rescan']).catchError((_) => '');
       for (var i = 0; ; i++) {
@@ -90,7 +90,8 @@ class DesktopWifi {
         await f.delete();
       }
     }
-    _joined = ssid;
+    // A network to keep must not be forgotten when the next transfer ends.
+    if (!keep) _joined = ssid;
   }
 
   static const _winHotspot = r'''

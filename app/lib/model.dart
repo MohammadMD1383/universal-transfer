@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:bonsoir/bonsoir.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:transfer_core/transfer_core.dart';
@@ -407,6 +408,7 @@ class AppModel extends ChangeNotifier {
     SocketException() => 'The other device could not be reached',
     FileSystemException(:final message) => 'A file could not be read or saved: $message',
     FormatException(:final message) => message,
+    PlatformException(:final message?) => message,
     _ => '$e'.replaceFirst('Exception: ', ''),
   };
 
@@ -604,7 +606,9 @@ class AppModel extends ChangeNotifier {
     _list(a);
     try {
       final ch = await open();
-      final s = initiator ? await SecureSession.connect(ch, me) : await SecureSession.accept(ch, me);
+      // Android decides which end of a cable is in charge.
+      final first = ch is NativeUsbChannel ? ch.isHost : initiator;
+      final s = first ? await SecureSession.connect(ch, me) : await SecureSession.accept(ch, me);
       a.peer = s.peer.name;
       await _converse(s, items, fast: allowFast, shown: a);
       if (a.active) a.set(TransferState.stopped, 'Declined');
@@ -644,7 +648,7 @@ class AppModel extends ChangeNotifier {
       return _direct('Cable', 'USB cable', items, () async {
         final w = _usbWait = Completer();
         await Native.call<void>('usbHost');
-        return w.future.timeout(const Duration(seconds: 20), onTimeout: () =>
+        return w.future.timeout(const Duration(seconds: 60), onTimeout: () =>
             throw ChannelClosed('No Android phone answered on the cable'));
       }, initiator: true, allowFast: false);
     }
@@ -689,6 +693,10 @@ class AppModel extends ChangeNotifier {
       await DesktopWifi.join(ssid, pass);
     }
   }
+
+  /// Keeps a network someone sent, rather than using it for one transfer.
+  Future<void> saveWifi(String ssid, String pass) =>
+      Native.isPhone ? Native.call<void>('saveWifi', {'ssid': ssid, 'pass': pass}) : DesktopWifi.join(ssid, pass, keep: true);
 
   Future<void> stopWifi() async {
     hotspot = null;

@@ -137,15 +137,30 @@ Future<NfcReaderChannel> openNfcReader({void Function()? onTouch}) async {
 class NativeUsbChannel extends ByteChannel {
   NativeUsbChannel(this.isHost) {
     _sub = Native.events.listen((e) {
-      if (e['e'] == 'usbData') _in.add(e['data']! as Uint8List);
+      if (e['e'] == 'usbData') {
+        final d = e['data']! as Uint8List;
+        _unread += d.length;
+        _in.add(d);
+        if (!_in.isPaused) _ack();
+      }
       if (e['e'] == 'usbClosed') _end();
     });
   }
 
   /// The side that runs the cable starts the conversation.
   final bool isHost;
-  final StreamController<Uint8List> _in = StreamController();
+  late final StreamController<Uint8List> _in = StreamController(onListen: _ack, onResume: _ack);
   late final StreamSubscription<Map<Object?, Object?>> _sub;
+
+  /// The phone stops reading the cable while too much is unacknowledged, so a
+  /// slow disk cannot fill the memory.
+  int _unread = 0;
+  void _ack() {
+    if (_unread == 0) return;
+    Native.call<void>('usbAck', {'n': _unread});
+    _unread = 0;
+  }
+
   void _end() {
     if (_in.isClosed) return;
     _in.close();

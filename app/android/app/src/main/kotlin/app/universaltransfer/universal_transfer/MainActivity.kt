@@ -1,5 +1,280 @@
 package app.universaltransfer.universal_transfer
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.nfc.NfcAdapter
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity()
+/** Sends events to Dart from any thread. */
+object Events {
+    private val main = Handler(Looper.getMainLooper())
+    var sink: EventChannel.EventSink? = null
+
+    fun send(kind: String, vararg data: Pair<String, Any?>) {
+        val m = mapOf("e" to kind, *data)
+        main.post { sink?.success(m) }
+    }
+}
+
+/** An error whose message is shown to the person as it is. */
+class Shown(message: String) : Exception(message)
+
+class MainActivity : FlutterActivity() {
+    private val io = Executors.newCachedThreadPool()
+    private val main = Handler(Looper.getMainLooper())
+    private val wifi by lazy { Wifi(this) }
+    private val nfc by lazy { Nfc(this) }
+    private val usb by lazy { Usb(this) }
+    private val files by lazy { Files(this) }
+    private var multicast: WifiManager.MulticastLock? = null
+    private var shared = listOf<Map<String, Any?>>()
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        EventChannel(messenger, "universal_transfer/events").setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(args: Any?, sink: EventChannel.EventSink) {
+                Events.sink = sink
+                usb.checkAccessory()
+            }
+
+            override fun onCancel(args: Any?) {
+                Events.sink = null
+            }
+        })
+        MethodChannel(messenger, "universal_transfer/native").setMethodCallHandler { call, result ->
+            try {
+                handle(call, Reply(result))
+            } catch (e: Exception) {
+                Reply(result).fail(e)
+            }
+        }
+        take(intent, announce = false)
+    }
+
+    /** Answers once, on the main thread, whichever thread or callback finishes first. */
+    inner class Reply(private val r: MethodChannel.Result) {
+        private var used = false
+
+        fun ok(v: Any? = null) = once { r.success(v) }
+
+        fun fail(e: Throwable) = once {
+            r.error("failed", (e as? Shown)?.message ?: e.message ?: e.javaClass.simpleName, null)
+        }
+
+        private fun once(f: () -> Unit) {
+            main.post {
+                if (!used) {
+                    used = true
+                    f()
+                }
+            }
+        }
+
+        /** Runs slow work off the main thread. */
+        fun later(f: () -> Any?) = io.execute {
+            try {
+                ok(f().takeIf { it !is Unit })
+            } catch (e: Throwable) {
+                fail(e)
+            }
+        }
+    }
+
+    private fun handle(c: MethodCall, r: Reply) {
+        when (c.method) {
+            "caps" -> r.ok(caps())
+            "startHotspot" -> withPermissions(Wifi.permissions()) { ok ->
+                if (ok) wifi.startHotspot(r) else r.fail(Shown("Allow access to nearby devices to create the temporary Wi-Fi network"))
+            }
+            "joinWifi" -> wifi.join(c.argument("ssid")!!, c.argument("pass")!!, r)
+            "saveWifi" -> wifi.save(c.argument("ssid")!!, c.argument("pass")!!, r)
+            "stopWifi" -> r.ok(wifi.stop())
+            "nfcCard" -> r.ok(nfc.card(c.argument("on")!!))
+            "nfcReply" -> r.ok(CardService.reply(c.argument("data")!!))
+            "nfcReader" -> r.ok(nfc.reader(c.argument("on")!!))
+            "nfcSend" -> r.later { nfc.send(c.argument("data")!!) }
+            "usbHost" -> r.later { usb.host() }
+            "usbWrite" -> r.later { usb.write(c.argument("data")!!) }
+            "usbAck" -> r.ok(usb.ack(c.argument("n")!!))
+            "usbClose" -> r.ok(usb.close())
+            "export" -> withPermissions(Files.exportPermissions()) { _ ->
+                r.later { files.export(c.argument("path")!!, c.argument("name")!!) }
+            }
+            "pickFolder" -> pickFolder(r)
+            "openContent" -> r.later { files.open(c.argument("uri")!!, c.argument<Number>("start")!!.toLong()) }
+            "readContent" -> r.later { files.read(c.argument("id")!!, c.argument("n")!!) }
+            "closeContent" -> r.later { files.close(c.argument("id")!!) }
+            "takeShared" -> {
+                r.ok(shared)
+                shared = emptyList()
+            }
+            "keepAwake" -> keepAwake(c.argument("on")!!, c.argument("text") ?: "", r)
+            "multicast" -> r.ok(multicast(c.argument("on")!!))
+            "listApps" -> r.later { files.apps() }
+            "openLink" -> r.ok(open(c.argument("url")!!))
+            else -> r.fail(Shown("Not available on this phone"))
+        }
+    }
+
+    private fun caps(): Map<String, Boolean> {
+        val p = packageManager
+        val nfcOn = NfcAdapter.getDefaultAdapter(this) != null
+        return mapOf(
+            "hotspot" to (Build.VERSION.SDK_INT >= 26 && p.hasSystemFeature(PackageManager.FEATURE_WIFI)),
+            "joinWifi" to p.hasSystemFeature(PackageManager.FEATURE_WIFI),
+            "nfcRead" to nfcOn,
+            "nfcCard" to (nfcOn && p.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)),
+            "usb" to (p.hasSystemFeature(PackageManager.FEATURE_USB_ACCESSORY) || p.hasSystemFeature(PackageManager.FEATURE_USB_HOST)),
+            "apps" to true,
+        )
+    }
+
+    // ---- questions to the person ----
+
+    private var nextCode = 7100
+    private val waiting = mutableMapOf<Int, (Boolean) -> Unit>()
+    private val results = mutableMapOf<Int, (Int, Intent?) -> Unit>()
+
+    fun withPermissions(l: List<String>, then: (Boolean) -> Unit) {
+        val missing = l.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) return then(true)
+        val code = nextCode++
+        waiting[code] = then
+        requestPermissions(missing.toTypedArray(), code)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
+        val w = waiting.remove(code) ?: return super.onRequestPermissionsResult(code, permissions, grants)
+        w(grants.isNotEmpty() && grants.all { it == PackageManager.PERMISSION_GRANTED })
+    }
+
+    fun forResult(i: Intent, then: (Int, Intent?) -> Unit) {
+        val code = nextCode++
+        results[code] = then
+        try {
+            startActivityForResult(i, code)
+        } catch (e: ActivityNotFoundException) {
+            results.remove(code)
+            throw Shown("This phone has no app for that")
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        val f = results.remove(code) ?: return super.onActivityResult(code, result, data)
+        f(result, data)
+    }
+
+    private fun pickFolder(r: Reply) = forResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)) { _, data ->
+        val tree = data?.data
+        if (tree == null) r.ok(emptyList<Any>()) else r.later { files.tree(tree) }
+    }
+
+    // ---- things shared from other apps ----
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        take(intent, announce = true)
+        usb.checkAccessory()
+    }
+
+    private fun take(i: Intent?, announce: Boolean) {
+        if (i == null || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (i.action != Intent.ACTION_SEND && i.action != Intent.ACTION_SEND_MULTIPLE) return
+        io.execute {
+            val l = files.shared(i)
+            if (l.isEmpty()) return@execute
+            main.post {
+                if (announce) Events.send("shared", "items" to l) else shared = shared + l
+                // Dart may have asked before a slow file was measured.
+                if (!announce && Events.sink != null) {
+                    Events.send("shared", "items" to shared)
+                    shared = emptyList()
+                }
+            }
+        }
+    }
+
+    // ---- staying alive ----
+
+    private var awake = 0
+
+    private fun keepAwake(on: Boolean, text: String, r: Reply) {
+        awake = maxOf(0, awake + if (on) 1 else -1)
+        if (!on) {
+            if (awake == 0) stopService(Intent(this, TransferService::class.java))
+            return r.ok()
+        }
+        val ask = if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
+        // Without the permission the transfer still runs, only its notice is hidden.
+        withPermissions(ask) { _ ->
+            if (awake > 0) {
+                try {
+                    startForegroundService(this, Intent(this, TransferService::class.java).putExtra("text", text))
+                } catch (_: Exception) {
+                    // Android refuses this while the app is in the background.
+                }
+            }
+        }
+        r.ok()
+    }
+
+    private fun startForegroundService(c: Context, i: Intent) {
+        if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
+    }
+
+    private fun multicast(on: Boolean) {
+        if (on && multicast == null) {
+            val m = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            multicast = m.createMulticastLock("universal_transfer").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } else if (!on) {
+            multicast?.release()
+            multicast = null
+        }
+    }
+
+    /** Web links, and files this app has put in Downloads. */
+    private fun open(url: String) {
+        val u = Uri.parse(url)
+        val i = Intent(Intent.ACTION_VIEW)
+        when (u.scheme) {
+            "http", "https" -> i.data = u
+            "content" -> i.setDataAndType(u, contentResolver.getType(u) ?: "*/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            else -> throw Shown("This is not a web link")
+        }
+        try {
+            startActivity(i)
+        } catch (e: ActivityNotFoundException) {
+            throw Shown("No app here can open this")
+        }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            wifi.stop()
+            usb.stop()
+            multicast(false)
+            stopService(Intent(this, TransferService::class.java))
+        }
+        super.onDestroy()
+    }
+}

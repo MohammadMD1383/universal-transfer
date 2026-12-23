@@ -1,5 +1,5 @@
 name: universal_transfer
-description: "A new Flutter project."
+description: "Send anything to any device, over whatever connects them."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -43,7 +43,6 @@ dependencies:
   bluetooth_low_energy: ^6.2.1
   file_picker: ^13.6.3
   desktop_drop: ^0.8.4
-  permission_handler: ^13.1.1
   path_provider: ^2.1.7
   path: ^1.9.1
   wakelock_plus: ^1.8.0
