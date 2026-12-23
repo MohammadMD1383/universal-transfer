@@ -43,7 +43,7 @@ An iPhone on the cable is reached through the system's own service on computers
 ```
 cd app
 flutter build linux --release
-flutter build apk --release
+flutter build apk --release --split-per-abi
 flutter build windows --release          # on Windows
 flutter build macos --release            # on a Mac
 flutter build ios --release              # on a Mac, signed with a paid Apple developer account
@@ -52,7 +52,10 @@ flutter build ios --release              # on a Mac, signed with a paid Apple de
 The iPhone app needs the "Hotspot Configuration" and "NFC Tag Reading" capabilities
 switched on for its identifier in the Apple developer account.
 
-The APK is signed with a debug key. Replace it in `app/android/app/build.gradle.kts` before publishing.
+This makes one APK per processor: `arm64-v8a` for nearly every phone since 2017,
+`armeabi-v7a` for older ones, `x86_64` for emulators.
+
+The APKs are signed with a debug key. Replace it in `app/android/app/build.gradle.kts` before publishing.
 
 ## Test
 
