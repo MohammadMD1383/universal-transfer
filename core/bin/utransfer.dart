@@ -62,6 +62,8 @@ Future<void> _receive(LocalIdentity me, Directory dir) async {
   final srv = await LanServer.bind(TlsIdentity.create(), (ch) async {
     try {
       final s = await SecureSession.accept(ch, me);
+      final a = await agree(s, me, send: false);
+      if (!a.peerSends) return await s.close();
       final o = await readOffer(s);
       final what = '${o.items.length} item(s), ${formatBytes(o.totalBytes)}';
       if (!_yes('${s.peer.name} wants to send $what. Code ${s.code}. Accept?')) {
@@ -97,6 +99,7 @@ Future<void> _send(LocalIdentity me, String to, List<String> what) async {
   await sendWithRetry(() async {
     final s = await SecureSession.connect(await connectLan(host, port), me);
     print('Code ${s.code}: check that ${s.peer.name} shows the same.');
+    await agree(s, me, send: true);
     return s;
   }, items, onProgress: _bar);
   print('\nSent.');

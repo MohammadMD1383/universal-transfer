@@ -1,0 +1,140 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'channel.dart';
+import 'lan.dart';
+import 'noise.dart';
+import 'session.dart';
+
+/// What this device can offer to move a conversation from a slow link
+/// (Bluetooth, NFC) to fast Wi-Fi.
+class FastPath {
+  FastPath({
+    required this.addresses,
+    required this.port,
+    required this.token,
+    required this.waitForPeer,
+    this.startHotspot,
+    this.joinWifi,
+  });
+
+  final Future<List<String>> Function() addresses;
+  final int port;
+
+  /// One-time secret the other device will present when it reconnects.
+  final List<int> token;
+
+  /// Completes when the other device has connected with [token].
+  final Future<SecureSession> Function() waitForPeer;
+
+  /// Null when this device cannot create a network.
+  final Future<(String ssid, String pass)> Function()? startHotspot;
+  final Future<void> Function(String ssid, String pass)? joinWifi;
+}
+
+class Agreement {
+  Agreement(this.session, {required this.iSend, required this.peerSends, required this.meFirst});
+  final SecureSession session;
+  final bool iSend, peerSends;
+
+  /// When both have something to send, the device that connected goes first.
+  final bool meFirst;
+}
+
+/// Both devices say whether they have something to send, so it does not matter
+/// which of them opened the connection. With [fast] on both sides the
+/// conversation then moves to Wi-Fi when that is possible, or stays put.
+Future<Agreement> agree(
+  SecureSession s,
+  LocalIdentity me, {
+  required bool send,
+  FastPath? fast,
+  void Function(String)? onStatus,
+}) async {
+  await s.sendJson({
+    't': 'intent',
+    'send': send,
+    if (fast != null) ...{
+      'ips': await fast.addresses(),
+      'port': fast.port,
+      'token': fast.token,
+      'host': fast.startHotspot != null,
+      'join': fast.joinWifi != null,
+    },
+  });
+  final p = await s.readJson();
+  if (p['t'] != 'intent') throw const HandshakeFailed('Unexpected answer');
+  Agreement on(SecureSession x) => Agreement(x, iSend: send, peerSends: p['send'] == true, meFirst: s.initiator);
+  if (fast == null || p['port'] == null) return on(s);
+
+  Future<SecureSession> reach(List<String> ips, int port, int tries) async {
+    for (var i = 1; ; i++) {
+      ByteChannel? ch;
+      try {
+        ch = await connectAny(ips, port, timeout: const Duration(seconds: 2));
+        final n = await SecureSession.connect(ch, me,
+            token: Uint8List.fromList((p['token'] as List).cast<int>()), expectPeer: s.peerKey);
+        return n;
+      } catch (_) {
+        if (i >= tries) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+      }
+    }
+  }
+
+  // 1. Already on the same network?
+  if (s.initiator) {
+    onStatus?.call('Looking for a faster connection');
+    SecureSession? n;
+    try {
+      n = await reach((p['ips'] as List).cast<String>(), p['port'] as int, 1);
+    } catch (_) {}
+    await s.sendJson({'t': 'path', 'lan': n != null});
+    if (n != null) {
+      unawaited(s.close());
+      return on(n);
+    }
+  } else {
+    final m = await s.readJson();
+    if (m['lan'] == true) {
+      final n = await fast.waitForPeer().timeout(const Duration(seconds: 20));
+      unawaited(s.close());
+      return on(n);
+    }
+  }
+
+  // 2. Otherwise one of them creates a temporary network for the other.
+  final iCan = fast.startHotspot != null && p['join'] == true;
+  final peerCan = p['host'] == true && fast.joinWifi != null;
+  final iHost = iCan && (s.initiator || !peerCan);
+  if (iHost) {
+    onStatus?.call('Creating a temporary Wi-Fi network');
+    try {
+      final (ssid, pass) = await fast.startHotspot!();
+      await s.sendJson({'t': 'ap', 'ssid': ssid, 'pass': pass, 'ips': await fast.addresses()});
+    } catch (_) {
+      await s.sendJson({'t': 'ap'});
+      return on(s);
+    }
+    final m = await s.readJson().timeout(const Duration(seconds: 75));
+    if (m['ok'] != true) return on(s);
+    final n = await fast.waitForPeer().timeout(const Duration(seconds: 20));
+    unawaited(s.close());
+    return on(n);
+  }
+  if (peerCan) {
+    onStatus?.call('Joining the other device\'s temporary Wi-Fi');
+    final m = await s.readJson().timeout(const Duration(seconds: 30));
+    if (m['ssid'] == null) return on(s);
+    try {
+      await fast.joinWifi!(m['ssid'] as String, m['pass'] as String);
+      final n = await reach((m['ips'] as List).cast<String>(), p['port'] as int, 12);
+      await s.sendJson({'t': 'joined', 'ok': true});
+      unawaited(s.close());
+      return on(n);
+    } catch (_) {
+      await s.sendJson({'t': 'joined', 'ok': false});
+    }
+  }
+  return on(s);
+}

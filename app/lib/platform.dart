@@ -1,0 +1,171 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:transfer_core/transfer_core.dart';
+
+/// What the phone's hardware and system allow. All false on desktop.
+class NativeCaps {
+  const NativeCaps([this._m = const {}]);
+  final Map<Object?, Object?> _m;
+  bool _b(String k) => _m[k] == true;
+  bool get hotspot => _b('hotspot');
+  bool get joinWifi => _b('joinWifi');
+  bool get nfcRead => _b('nfcRead');
+  bool get nfcCard => _b('nfcCard');
+  bool get usb => _b('usb');
+  bool get appleP2p => _b('appleP2p');
+  bool get apps => _b('apps');
+}
+
+/// The one bridge to Kotlin (MainActivity.kt) and Swift (AppDelegate.swift).
+class Native {
+  static const _m = MethodChannel('universal_transfer/native');
+  static const _e = EventChannel('universal_transfer/events');
+  static bool get isPhone => Platform.isAndroid || Platform.isIOS;
+  static bool get _present => isPhone || Platform.isMacOS;
+
+  static final Stream<Map<Object?, Object?>> events = _present
+      ? _e.receiveBroadcastStream().map((e) => e as Map<Object?, Object?>).asBroadcastStream()
+      : const Stream.empty();
+
+  static Stream<Map<Object?, Object?>> on(String kind) => events.where((e) => e['e'] == kind);
+
+  static Future<T?> call<T>(String name, [Map<String, Object?>? args]) =>
+      _present ? _m.invokeMethod<T>(name, args) : Future.value();
+
+  static Future<NativeCaps> caps() async {
+    if (!_present) return const NativeCaps();
+    try {
+      return NativeCaps(await _m.invokeMapMethod<Object?, Object?>('caps') ?? const {});
+    } catch (_) {
+      return const NativeCaps();
+    }
+  }
+
+  /// Copies a finished file where other apps can see it (Downloads on Android).
+  static Future<String?> export(String path, String name) =>
+      Platform.isAndroid ? call<String>('export', {'path': path, 'name': name}) : Future.value();
+
+  static Future<void> keepAwake(bool on, [String text = '']) async {
+    try {
+      await call<void>('keepAwake', {'on': on, 'text': text});
+    } catch (_) {}
+  }
+
+  /// Android hands out folders and shared files as content addresses.
+  static SendItem contentItem(Map<Object?, Object?> m) {
+    final name = m['name']! as String, uri = m['uri'] as String?;
+    final dir = m['dir'] == true;
+    return SendItem(
+      kind: dir ? ItemKind.folder : kindForFile(name),
+      name: name,
+      size: (m['size'] as int?) ?? 0,
+      modified: m['modified'] == null ? null : DateTime.fromMillisecondsSinceEpoch(m['modified']! as int),
+      open: (start) => dir ? const Stream.empty() : _content(uri!, start),
+    );
+  }
+
+  static Stream<List<int>> _content(String uri, int start) async* {
+    final id = await call<int>('openContent', {'uri': uri, 'start': start});
+    try {
+      while (true) {
+        final b = await call<Uint8List>('readContent', {'id': id, 'n': 256 * 1024});
+        if (b == null || b.isEmpty) return;
+        yield b;
+      }
+    } finally {
+      await call<void>('closeContent', {'id': id});
+    }
+  }
+}
+
+/// This phone answering as an NFC card. Android only.
+Future<NfcCardChannel> openNfcCard({void Function()? onTouch}) async {
+  final done = Completer<NfcCardChannel>();
+  NfcCardChannel? ch;
+  late final StreamSubscription<Map<Object?, Object?>> sub;
+  sub = Native.events.listen((e) {
+    if (e['e'] == 'apdu') {
+      final a = e['data']! as Uint8List;
+      if (NfcCardChannel.isSelect(a)) {
+        ch?.lost();
+        final fresh = ch = NfcCardChannel(onClose: () async {
+          await sub.cancel();
+          await Native.call<void>('nfcCard', {'on': false});
+        });
+        onTouch?.call();
+        Native.call<void>('nfcReply', {'data': NfcCardChannel.selected});
+        if (!done.isCompleted) done.complete(fresh);
+      } else if (ch != null) {
+        Native.call<void>('nfcReply', {'data': ch!.handle(a)});
+      }
+    } else if (e['e'] == 'nfcCardLost') {
+      ch?.lost();
+    }
+  });
+  await Native.call<void>('nfcCard', {'on': true});
+  return done.future;
+}
+
+Future<void> cancelNfc() async {
+  try {
+    await Native.call<void>('nfcCard', {'on': false});
+    await Native.call<void>('nfcReader', {'on': false});
+  } catch (_) {}
+}
+
+/// This phone reading the other one. Android and iPhone.
+Future<NfcReaderChannel> openNfcReader({void Function()? onTouch}) async {
+  final tag = Native.on('nfcTag').first;
+  await Native.call<void>('nfcReader', {'on': true});
+  final t = await tag;
+  if (t['error'] != null) throw ChannelClosed('${t['error']}');
+  onTouch?.call();
+  final max = ((t['max'] as int?) ?? 250).clamp(64, 4000);
+  final c = NfcReaderChannel(
+    (a) async => (await Native.call<Uint8List>('nfcSend', {'data': a})) ?? Uint8List(0),
+    maxSend: max,
+    maxReceive: max,
+    onClose: () async => Native.call<void>('nfcReader', {'on': false}),
+  );
+  await c.start();
+  return c;
+}
+
+/// USB pipe opened by Android, either as the accessory or as the host.
+class NativeUsbChannel extends ByteChannel {
+  NativeUsbChannel(this.isHost) {
+    _sub = Native.events.listen((e) {
+      if (e['e'] == 'usbData') _in.add(e['data']! as Uint8List);
+      if (e['e'] == 'usbClosed') _end();
+    });
+  }
+
+  /// The side that runs the cable starts the conversation.
+  final bool isHost;
+  final StreamController<Uint8List> _in = StreamController();
+  late final StreamSubscription<Map<Object?, Object?>> _sub;
+  void _end() {
+    if (_in.isClosed) return;
+    _in.close();
+    _sub.cancel();
+  }
+
+  @override
+  String get label => 'USB cable';
+  @override
+  Stream<Uint8List> get input => _in.stream;
+  @override
+  Future<void> write(Uint8List d) async {
+    if (_in.isClosed) throw ChannelClosed('The cable was unplugged');
+    await Native.call<void>('usbWrite', {'data': d});
+  }
+
+  @override
+  Future<void> close() async {
+    if (_in.isClosed) return;
+    await Native.call<void>('usbClose');
+    _end();
+  }
+}

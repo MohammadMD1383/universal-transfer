@@ -21,6 +21,12 @@ class TlsIdentity {
   final Uint8List fingerprint;
 
   static TlsIdentity create() {
+    final (cert, key) = createPem();
+    return fromPem(cert, key);
+  }
+
+  /// Slow part, separate so that apps can run it off the UI thread.
+  static (String cert, String key) createPem() {
     final kp = CryptoUtils.generateEcKeyPair();
     final csr = X509Utils.generateEccCsrPem(
       {'CN': 'universal-transfer'},
@@ -33,7 +39,10 @@ class TlsIdentity {
       3650,
       notBefore: DateTime.now().subtract(const Duration(days: 2)),
     );
-    final key = CryptoUtils.encodeEcPrivateKeyToPem(kp.privateKey as ECPrivateKey);
+    return (cert, CryptoUtils.encodeEcPrivateKeyToPem(kp.privateKey as ECPrivateKey));
+  }
+
+  static TlsIdentity fromPem(String cert, String key) {
     final der = base64.decode(
       cert.replaceAll(RegExp(r'-----[^-]+-----|\s'), ''),
     );
@@ -160,7 +169,11 @@ class Discovery {
     required this.port,
     this.discoveryPort = kDiscoveryPort,
     this.every = const Duration(seconds: 2),
+    this.silent = false,
   });
+
+  /// Lists others without announcing this device.
+  final bool silent;
   final String id;
   String name;
   final String os;
@@ -205,6 +218,7 @@ class Discovery {
     if (s == null) return;
     final b = _packet('hi');
     void to(InternetAddress a) {
+      if (silent) return;
       try {
         s.send(b, a, discoveryPort);
       } catch (_) {}
@@ -256,7 +270,7 @@ class Discovery {
         return;
       }
       found(pid, '${j['n']}', '${j['o']}', j['p'] as int, d.address.address);
-      if (j['t'] == 'hi') _socket?.send(_packet('yo'), d.address, d.port);
+      if (j['t'] == 'hi' && !silent) _socket?.send(_packet('yo'), d.address, d.port);
     } catch (_) {}
   }
 

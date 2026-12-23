@@ -16,3 +16,4 @@ export 'src/nfc_link.dart';
 export 'src/packet_link.dart';
 export 'src/usb_accessory.dart';
 export 'src/usbmux.dart';
+export 'src/exchange.dart';

@@ -1,0 +1,211 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+import 'package:transfer_core/transfer_core.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import '../model.dart';
+import 'scan_page.dart';
+import 'send_page.dart' show askText;
+import 'shell.dart';
+
+class SoundSendPage extends StatefulWidget {
+  const SoundSendPage(this.m, {super.key});
+  final AppModel m;
+  @override
+  State<SoundSendPage> createState() => _SoundSendPageState();
+}
+
+class _SoundSendPageState extends State<SoundSendPage> {
+  final _player = AudioPlayer();
+  late final List<SendItem> _items = List.of(widget.m.tray);
+  SoundProfile _p = SoundProfile.standard;
+  bool _playing = false;
+  int _round = 0;
+  String? _pass, _error;
+  Duration? _each;
+
+  bool get _needsPass => _items.any((i) => i.kind == ItemKind.secret) && _pass == null;
+
+  @override
+  void dispose() {
+    _playing = false;
+    WakelockPlus.disable();
+    _player.dispose();
+    super.dispose();
+  }
+
+  Future<void> _play() async {
+    if (_needsPass) {
+      final p = await askText(context, title: 'Passphrase', label: 'The other device will ask for it', action: 'Lock');
+      if (p == null || p.isEmpty) return;
+      _pass = p;
+    }
+    setState(() {
+      _playing = true;
+      _error = null;
+      _round = 0;
+    });
+    try {
+      await WakelockPlus.enable();
+      final data = await Bundle.pack(_items, passphrase: _pass);
+      final tx = SoundSender(data, _p);
+      setState(() => _each = tx.duration);
+      final dir = await getTemporaryDirectory();
+      // The whole message, then extra packets that fill whatever was missed.
+      final step = min(tx.packets, 20);
+      for (var at = 0; _playing && mounted; at += step) {
+        final wav = await compute(_render, (tx, at, step));
+        final f = File('${dir.path}/ut-sound-${at ~/ step % 2}.wav');
+        await f.writeAsBytes(wav);
+        if (!_playing || !mounted) break;
+        setState(() => _round = at ~/ tx.packets);
+        final done = _player.onPlayerComplete.first;
+        await _player.play(DeviceFileSource(f.path));
+        await done.timeout(const Duration(minutes: 5));
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = AppModel.readable(e));
+    } finally {
+      if (mounted) setState(() => _playing = false);
+    }
+  }
+
+  static Uint8List _render((SoundSender, int, int) a) => a.$1.wav(a.$2, a.$3);
+
+  Future<void> _halt() async {
+    setState(() => _playing = false);
+    await _player.stop();
+    await WakelockPlus.disable();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Send by sound')),
+        body: PageBody(title: _playing ? 'Playing' : 'Play it to the other device', children: [
+          Text(_playing
+              ? 'Turn the volume up and keep the devices close. ${_each == null ? '' : 'Each round takes ${max(1, _each!.inSeconds)} s. '}'
+                  '${_round > 0 ? 'Round ${_round + 1}, filling gaps. ' : ''}Stop when the other device has it.'
+              : 'Open Receive, then Listen for sound on the other device, then press Play.'),
+          const SizedBox(height: 16),
+          SegmentedButton<SoundProfile>(
+            segments: [for (final p in SoundProfile.all) ButtonSegment(value: p, label: Text(p.name))],
+            selected: {_p},
+            onSelectionChanged: _playing ? null : (s) => setState(() => _p = s.first),
+          ),
+          const SizedBox(height: 8),
+          Text(switch (_p) {
+            SoundProfile.robust => 'Slowest and hardest to disturb.',
+            SoundProfile.quiet => 'Pitched above what most adults hear. Some phones cannot play or hear it.',
+            _ => 'A good balance for a normal room.',
+          }),
+          const SizedBox(height: 24),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              onPressed: _playing ? _halt : _play,
+              icon: Icon(_playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
+              label: Text(_playing ? 'Stop' : 'Play'),
+            ),
+          ),
+          if (_error != null)
+            Padding(padding: const EdgeInsets.only(top: 16), child: Text('Sound could not be played: $_error')),
+        ]),
+      );
+}
+
+class SoundListenPage extends StatefulWidget {
+  const SoundListenPage(this.m, {super.key});
+  final AppModel m;
+  @override
+  State<SoundListenPage> createState() => _SoundListenPageState();
+}
+
+class _SoundListenPageState extends State<SoundListenPage> {
+  final _rec = AudioRecorder();
+  // All three kinds are heard at once, so the receiver has nothing to set.
+  final _rx = [for (final p in SoundProfile.all) SoundReceiver(p)];
+  StreamSubscription<Uint8List>? _sub;
+  String? _error;
+  int _odd = -1;
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+  }
+
+  Future<void> _listen() async {
+    try {
+      if (!await _rec.hasPermission()) throw ChannelClosed('Allow the microphone to listen');
+      final s = await _rec.startStream(const RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: kSampleRate,
+        numChannels: 1,
+        // Voice clean-up would remove exactly the tones we need.
+        autoGain: false,
+        echoCancel: false,
+        noiseSuppress: false,
+      ));
+      if (!mounted) return;
+      await WakelockPlus.enable();
+      _sub = s.listen(_onAudio, onError: (Object e) => setState(() => _error = AppModel.readable(e)));
+    } catch (e) {
+      if (mounted) setState(() => _error = AppModel.readable(e));
+    }
+  }
+
+  void _onAudio(Uint8List b) {
+    if (_done || !mounted) return;
+    if (_odd >= 0) b = Uint8List.fromList([_odd, ...b]);
+    _odd = b.length.isOdd ? b.last : -1;
+    if (b.length.isOdd) b = Uint8List.sublistView(b, 0, b.length - 1);
+    for (final r in _rx) {
+      r.addPcm16(b);
+      if (r.result != null) {
+        _done = true;
+        _sub?.cancel();
+        finishLight(context, widget.m, r.result!, 'Sound');
+        return;
+      }
+    }
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _rec.dispose();
+    WakelockPlus.disable();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final best = _rx.reduce((a, b) => b.progress > a.progress ? b : a);
+    final level = (_rx.first.level * 6).clamp(0.0, 1.0);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Listen for sound')),
+      body: PageBody(title: best.heard > 0 ? 'Receiving' : 'Listening', children: [
+        if (_error != null)
+          Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))
+        else ...[
+          Text(best.heard > 0 ? '${(best.progress * 100).floor()}% heard' : 'Press Play on the other device and keep it close.'),
+          const SizedBox(height: 16),
+          LinearProgressIndicator(value: best.progress, minHeight: 6, borderRadius: BorderRadius.circular(3)),
+          const SizedBox(height: 24),
+          const Text('Microphone level'),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(value: level, minHeight: 6, borderRadius: BorderRadius.circular(3)),
+        ],
+      ]),
+    );
+  }
+}

@@ -1,0 +1,76 @@
+import 'dart:async';
+import 'package:test/test.dart';
+import 'package:transfer_core/transfer_core.dart';
+
+Future<LocalIdentity> who(String n) async =>
+    LocalIdentity(keys: await KeyPairBytes.generate(), device: DeviceInfo(n, 'test'));
+
+class Dev {
+  late LocalIdentity me;
+  late LanServer srv;
+  final token = Ticket.newToken();
+  final arrived = Completer<SecureSession>();
+  String? hosted, joined;
+  bool canHost = false, canJoin = false, visible = false;
+  static Future<Dev> make(String n) async {
+    final d = Dev()..me = await who(n);
+    d.srv = await LanServer.bind(TlsIdentity.create(), (ch) async {
+      try {
+        d.arrived.complete(await SecureSession.accept(ch, d.me,
+            findToken: (id) => bytesEqual(id, SecureSession.tokenId(d.token)) ? d.token : null));
+      } catch (_) {}
+    }, port: 0);
+    return d;
+  }
+
+  FastPath get path => FastPath(
+    addresses: () async => visible || hosted != null ? ['127.0.0.1'] : [],
+    port: srv.port,
+    token: token,
+    waitForPeer: () => arrived.future,
+    startHotspot: canHost ? () async => (hosted = 'net', 'pw') : null,
+    joinWifi: canJoin ? (s, p) async => joined = '$s/$p' : null,
+  );
+}
+
+void main() {
+  Future<(Agreement, Agreement, Dev, Dev)> run(void Function(Dev, Dev) set) async {
+    final a = await Dev.make('A'), b = await Dev.make('B');
+    set(a, b);
+    final (x, y) = MemoryChannel.pair();
+    final s = await Future.wait([SecureSession.connect(x, a.me), SecureSession.accept(y, b.me)]);
+    final r = await Future.wait([
+      agree(s[0], a.me, send: false, fast: a.path),
+      agree(s[1], b.me, send: true, fast: b.path),
+    ]);
+    expect([r[0].iSend, r[0].peerSends, r[1].iSend, r[1].peerSends], [false, true, true, false]);
+    final sending = sendItems(r[1].session, [SendItem.text('moved')]);
+    await readOffer(r[0].session);
+    unawaited(sending.catchError((_) {}));
+    await rejectOffer(r[0].session);
+    await a.srv.close();
+    await b.srv.close();
+    return (r[0], r[1], a, b);
+  }
+
+  test('same network: moves to Wi-Fi', () async {
+    final (x, y, _, _) = await run((a, b) => b.visible = true);
+    expect(x.session.channel.tlsBinding, isNotNull);
+    expect(y.session.channel.tlsBinding, isNotNull);
+  });
+  test('initiator creates the hotspot', () async {
+    final (x, _, a, b) = await run((a, b) { a.canHost = true; b.canJoin = true; });
+    expect([a.hosted, b.joined], ['net', 'net/pw']);
+    expect(x.session.channel.tlsBinding, isNotNull);
+  });
+  test('other side creates it when the initiator cannot', () async {
+    final (x, _, a, b) = await run((a, b) { b.canHost = true; b.canJoin = true; a.canJoin = true; });
+    expect([b.hosted, a.joined], ['net', 'net/pw']);
+    expect(x.session.channel.tlsBinding, isNotNull);
+  });
+  test('nothing faster: stays on the first link', () async {
+    final (x, y, _, _) = await run((a, b) {});
+    expect(x.session.channel.tlsBinding, isNull);
+    expect(y.session.channel.tlsBinding, isNull);
+  });
+}

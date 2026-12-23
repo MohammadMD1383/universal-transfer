@@ -1,0 +1,133 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_zxing/scanner.dart';
+import 'package:transfer_core/transfer_core.dart';
+
+import '../model.dart';
+import 'send_page.dart' show askText;
+import 'shell.dart';
+
+/// Reads everything the app can show: pairing codes, single codes, grids and
+/// moving codes, and says what it found.
+class ScanPage extends StatefulWidget {
+  const ScanPage(this.m, {super.key});
+  final AppModel m;
+  @override
+  State<ScanPage> createState() => _ScanPageState();
+}
+
+class _ScanPageState extends State<ScanPage> {
+  final _scanner = ScannerController(
+    formats: {BarcodeFormat.qrCode},
+    detection: DetectionMode.continuous,
+    scanWindow: const ScanWindow.full(),
+    maxBarcodes: null,
+    resolution: CameraResolution.fullHd,
+  );
+  final _light = OpticalReceiver();
+  bool _done = false;
+
+  @override
+  void dispose() {
+    _scanner.dispose();
+    super.dispose();
+  }
+
+  Future<void> _onDetect(BarcodeCapture c) async {
+    if (_done) return;
+    var moved = false;
+    for (final b in c.barcodes) {
+      if (OpticalReceiver.isFrame(b.bytes)) {
+        moved = _light.add(b.bytes) || moved;
+        continue;
+      }
+      if (_light.frames > 0) continue;
+      _done = true;
+      return _single(b.text);
+    }
+    if (_light.result != null) {
+      _done = true;
+      return finishLight(context, widget.m, _light.result!, 'Light');
+    }
+    if (moved && mounted) setState(() {});
+  }
+
+  Future<void> _single(String text) async {
+    final t = Ticket.tryParse(text);
+    final shell = Navigator.of(context);
+    if (t != null) {
+      shell.pop();
+      goToActivity(widget.m);
+      await widget.m.useTicket(t);
+      return;
+    }
+    final item = SendItem.text(text);
+    shell.pop();
+    await widget.m.keep([
+      ReceivedItem(item.kind, item.kind.name, item.size, bytes: await item.readAll()),
+    ], 'QR code');
+    goToActivity(widget.m);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = _light.frames > 0;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Scan'), actions: [
+        TextButton(
+          onPressed: () async {
+            final t = await askText(context, title: 'Pairing link', label: 'Paste the link', action: 'Connect');
+            if (t != null && t.isNotEmpty && mounted) await _single(t);
+          },
+          child: const Text('Paste link'),
+        ),
+      ]),
+      body: Column(children: [
+        Expanded(child: BarcodeScanner(controller: _scanner, onDetect: _onDetect)),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(children: [
+            if (busy) ...[
+              LinearProgressIndicator(value: _light.progress, minHeight: 6, borderRadius: BorderRadius.circular(3)),
+              const SizedBox(height: 8),
+              Text('${(_light.progress * 100).floor()}% of ${formatBytes(_light.length)}. Keep the whole code in view.'),
+            ] else
+              const Text('Point at the code on the other device.'),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Set by the shell so that pages on top of it can switch tabs.
+void Function(int)? _go;
+void registerTabs(void Function(int) f) => _go = f;
+void goToActivity(AppModel m) => _go?.call(2);
+
+Future<void> finishLight(BuildContext c, AppModel m, Uint8List data, String via) async {
+  String? pass;
+  while (true) {
+    try {
+      final items = await Bundle.unpack(data, passphrase: pass);
+      if (!c.mounted) return;
+      Navigator.pop(c);
+      await m.keep(items, via);
+      goToActivity(m);
+      return;
+    } on WrongPassphrase catch (e) {
+      if (!c.mounted) return;
+      if (pass != null) toast(c, '$e');
+      pass = await askText(c, title: 'Passphrase', label: 'Set on the sending device', action: 'Open');
+      if (pass == null) {
+        if (c.mounted) Navigator.pop(c);
+        return;
+      }
+    } catch (e) {
+      if (!c.mounted) return;
+      Navigator.pop(c);
+      toast(c, 'What arrived could not be opened: ${AppModel.readable(e)}');
+      return;
+    }
+  }
+}
