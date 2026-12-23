@@ -22,7 +22,7 @@ class QrGrid extends StatelessWidget {
           aspectRatio: _shape(codes.length).$1 / _shape(codes.length).$2,
           child: DecoratedBox(
             decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
-            child: RepaintBoundary(child: CustomPaint(painter: _QrPainter(codes))),
+            child: RepaintBoundary(child: CustomPaint(painter: QrPainter(codes))),
           ),
         ),
       );
@@ -36,8 +36,8 @@ class QrGrid extends StatelessWidget {
   };
 }
 
-class _QrPainter extends CustomPainter {
-  _QrPainter(this.codes);
+class QrPainter extends CustomPainter {
+  QrPainter(this.codes);
   final List<BarcodeSymbol> codes;
 
   @override
@@ -67,7 +67,7 @@ class _QrPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_QrPainter old) => old.codes != codes;
+  bool shouldRepaint(QrPainter old) => old.codes != codes;
 }
 
 /// Shows a stream of frames as changing codes, [perPicture] at a time.
