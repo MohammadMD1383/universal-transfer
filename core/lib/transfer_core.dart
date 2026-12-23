@@ -12,3 +12,7 @@ export 'src/optical.dart';
 export 'src/web.dart';
 export 'src/acoustic.dart';
 export 'src/reed_solomon.dart';
+export 'src/nfc_link.dart';
+export 'src/packet_link.dart';
+export 'src/usb_accessory.dart';
+export 'src/usbmux.dart';
