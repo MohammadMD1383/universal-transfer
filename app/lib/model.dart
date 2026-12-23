@@ -338,17 +338,25 @@ class AppModel extends ChangeNotifier {
     await _answers({'n': s.name, ...s.attributes}, s.port, s.hostAddresses);
   }
 
+  final Set<String> _asking = {};
+
   /// Lists a device only while it really answers, since Bonjour can be out of
-  /// date.
+  /// date. One that was heard a moment ago is not asked again.
   Future<void> _answers(Map<String, String> txt, int port, List<String> addresses) async {
     final id = txt['id'];
     if (id == null || id == shortId || addresses.isEmpty) return;
+    final known = _discovery?.current.where((p) => p.id == id && p.port == port).firstOrNull;
+    if (known != null && DateTime.now().difference(known.seen) < const Duration(seconds: 4)) return;
+    if (!_asking.add(id)) return;
     try {
       final c = await connectAny(addresses, port, timeout: const Duration(seconds: 2));
       final host = c.host;
       await c.close();
       if (host != null) _discovery?.found(id, txt['n'] ?? id, txt['o'] ?? '', port, host);
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _asking.remove(id);
+    }
   }
 
   // ---- Bluetooth ----

@@ -344,6 +344,8 @@ class _EventFormState extends State<_EventForm> {
   }
 }
 
+const noMicrophone = 'No sound is coming in. Check that this device has a microphone and that it is on.';
+
 class _Recorder extends StatefulWidget {
   const _Recorder();
   @override
@@ -370,11 +372,24 @@ class _RecorderState extends State<_Recorder> {
       final path = p.join(dir.path, 'voice-${DateTime.now().millisecondsSinceEpoch}.${small ? 'm4a' : 'wav'}');
       await _rec.start(RecordConfig(encoder: small ? AudioEncoder.aacLc : AudioEncoder.wav, numChannels: 1), path: path);
       _w.start();
-      _t = Timer.periodic(const Duration(milliseconds: 250), (_) => setState(() {}));
+      _t = Timer.periodic(const Duration(milliseconds: 250), (_) async {
+        // A computer without a microphone only shows it by stopping again.
+        final on = await _rec.isRecording();
+        if (!mounted || !_w.isRunning) return;
+        setState(() {
+          if (!on) _fail();
+        });
+      });
       if (mounted) setState(() {});
     } catch (e) {
       if (mounted) setState(() => _error = AppModel.readable(e));
     }
+  }
+
+  void _fail() {
+    _t?.cancel();
+    _w.stop();
+    _error = noMicrophone;
   }
 
   @override
@@ -403,8 +418,13 @@ class _RecorderState extends State<_Recorder> {
             onPressed: !_w.isRunning
                 ? null
                 : () async {
+                    _t?.cancel();
                     final path = await _rec.stop();
-                    if (context.mounted) Navigator.pop(context, path == null ? null : File(path));
+                    // 44 bytes is a sound file with a header and no sound.
+                    final f = path == null ? null : File(path);
+                    final any = f != null && await f.exists() && await f.length() > 44;
+                    if (!context.mounted) return;
+                    any ? Navigator.pop(context, f) : setState(_fail);
                   },
             child: const Text('Add'),
           ),

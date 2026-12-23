@@ -53,10 +53,10 @@ class SettingsPage extends StatelessWidget {
               const Text('Once per device, and not needed after scanning a pairing code. The question itself offers the other ways too.'),
               const SizedBox(height: 8),
               Wrap(spacing: 8, runSpacing: 4, children: [
-                for (final (c, t) in const [
+                for (final (c, t) in [
                   (Confirm.code, '4-digit code'),
                   (Confirm.qr, 'QR code'),
-                  (Confirm.tap, 'NFC touch'),
+                  if (m.caps.nfcRead || m.caps.nfcCard) (Confirm.tap, 'NFC touch'),
                   (Confirm.none, 'Nothing'),
                 ])
                   ChoiceChip(label: Text(t), selected: m.confirm == c, onSelected: (_) => m.update(confirm: c)),

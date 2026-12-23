@@ -35,7 +35,11 @@ class SendPage extends StatelessWidget {
       children: wide
           ? [
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(child: what),
+                Expanded(
+                  child: m.tray.isEmpty
+                      ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [what, const _Hint()])
+                      : what,
+                ),
                 const SizedBox(width: 32),
                 Expanded(child: where),
               ]),

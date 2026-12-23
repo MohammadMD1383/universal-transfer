@@ -5,7 +5,7 @@
 - Two whole copies of the app on one network (`app/test/model_test.dart`): finding each other, confirming once, moving a file and text, declining and trying again, refusing an unconfirmed device, fetching what the other holds ready, pairing codes in both directions, history without text.
 - Direct network cable without a router: two separated networks joined by a virtual cable, 60 MB identical.
 - Own Bonjour on Linux against the system's Avahi: each sees the other.
-- Browser page in Chrome: opened with the scanned code and with only the 4-digit number, password shown, files stored only after a yes, a refusal shown.
+- Browser page in Chrome: opened with the scanned code and with only the address and the 6-digit number, password shown, files stored only after a yes, a refusal shown.
 - Codes on screen (`app/test/light_test.dart`): drawn, tilted, blurred, given noise, read by the app's own scanner, at every density. Face to face, both directions.
 - Speed: 600 MB between two processes on one computer at about 270 MB/s, encrypted and checked. Plain HTTP without encryption did 290 to 370 MB/s on the same computer.
 - Engine tests: published encryption vectors, resume after a break, damaged partial files, unsafe file names, a stranger relaying in the middle.

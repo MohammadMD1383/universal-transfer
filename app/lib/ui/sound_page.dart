@@ -11,6 +11,7 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import '../platform.dart';
+import 'add_items.dart' show noMicrophone;
 import 'scan_page.dart';
 import 'fields.dart';
 import 'shell.dart';
@@ -135,6 +136,7 @@ class _SoundListenPageState extends State<SoundListenPage> {
   String? _error;
   int _odd = -1;
   bool _done = false;
+  Timer? _wait;
 
   @override
   void initState() {
@@ -156,14 +158,25 @@ class _SoundListenPageState extends State<SoundListenPage> {
       ));
       if (!mounted) return;
       await screenOn(true);
-      _sub = s.listen(_onAudio, onError: (Object e) => setState(() => _error = AppModel.readable(e)));
+      _sub = s.listen(
+        _onAudio,
+        onError: (Object e) => setState(() => _error = AppModel.readable(e)),
+        onDone: _silent,
+      );
+      _wait = Timer(const Duration(seconds: 4), _silent);
     } catch (e) {
       if (mounted) setState(() => _error = AppModel.readable(e));
     }
   }
 
+  void _silent() {
+    if (mounted && !_done) setState(() => _error = noMicrophone);
+  }
+
   void _onAudio(Uint8List b) {
     if (_done || !mounted) return;
+    _wait?.cancel();
+    _error = null;
     if (_odd >= 0) b = Uint8List.fromList([_odd, ...b]);
     _odd = b.length.isOdd ? b.last : -1;
     if (b.length.isOdd) b = Uint8List.sublistView(b, 0, b.length - 1);
@@ -181,6 +194,7 @@ class _SoundListenPageState extends State<SoundListenPage> {
 
   @override
   void dispose() {
+    _wait?.cancel();
     _sub?.cancel();
     _rec.dispose();
     screenOn(false);
