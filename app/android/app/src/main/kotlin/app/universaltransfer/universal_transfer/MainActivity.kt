@@ -149,6 +149,7 @@ class MainActivity : FlutterActivity() {
             "keepAwake" -> keepAwake(c.argument("on")!!, c.argument("text") ?: "", r)
             "multicast" -> r.ok(multicast(c.argument("on")!!))
             "listApps" -> r.later { files.apps() }
+            "ownApp" -> r.ok(files.own())
             "packApp" -> r.later { files.pack(c.argument("package")!!) }
             "installApp" -> r.later { files.install(c.argument("uri")!!) }
             "openDownloads" -> r.ok(start(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)))
@@ -211,13 +212,25 @@ class MainActivity : FlutterActivity() {
         f(result, data)
     }
 
-    /** Whether Bluetooth is on, after offering to switch it on when [ask]. */
+    /** Whether Bluetooth is on. With [ask], first asks for what is missing: the permissions, then Bluetooth itself. */
     private fun bluetoothOn(ask: Boolean, r: Reply) {
         val a = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager?)?.adapter
             ?: throw Shown("This phone has no Bluetooth")
-        if (a.isEnabled || !ask) return r.ok(a.isEnabled)
-        // Since Android 13 no app can switch it on without this question.
-        forResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) { result, _ -> r.ok(result == RESULT_OK) }
+        val needed = if (Build.VERSION.SDK_INT >= 31) {
+            listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+        } else {
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        val then = { ok: Boolean ->
+            r.guard {
+                if (!ok) throw Shown("Allow access to nearby devices to use Bluetooth")
+                if (a.isEnabled || !ask) r.ok(a.isEnabled)
+                // Since Android 13 no app can switch it on without this question.
+                else forResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) { result, _ -> r.ok(result == RESULT_OK) }
+            }
+        }
+        if (ask) withPermissions(needed, then)
+        else then(needed.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED })
     }
 
     private fun pickFolder(r: Reply) = forResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)) { _, data ->

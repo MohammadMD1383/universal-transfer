@@ -275,10 +275,9 @@ class Bluetooth {
   }
 
   static Future<void> _ready(BluetoothLowEnergyManager m, {bool ask = false}) async {
-    if (Platform.isAndroid) {
-      if (!await m.authorize()) throw ChannelClosed('Allow access to nearby devices to use Bluetooth');
-      if (!(await Native.call<bool>('bluetoothOn', {'ask': ask}) ?? false)) throw ChannelClosed('Bluetooth is off');
-    }
+    // The plugin's own authorize() never answers when it is called this early:
+    // its setting up comes after the question and forgets who asked.
+    if (Platform.isAndroid && !(await Native.call<bool>('bluetoothOn', {'ask': ask}) ?? false)) throw ChannelClosed('Bluetooth is off');
     if (m.state == BluetoothLowEnergyState.unsupported) throw ChannelClosed('This device has no Bluetooth LE');
     // On Android this can still be the answer from before the person said yes.
     if (m.state == BluetoothLowEnergyState.unauthorized && !Platform.isAndroid) throw ChannelClosed('Allow Bluetooth for this app in the system settings');
@@ -289,13 +288,10 @@ class Bluetooth {
     }
   }
 
-  /// Announcing has a permission of its own on Android. Right after it is
-  /// given, the plugin still says "not allowed" until the app is back in front,
-  /// so only a state that stays wrong counts.
+  /// Android was asked for the permission to announce together with the others.
+  /// Right after it is given, the plugin still says "not allowed" until the app
+  /// is back in front, so only a state that stays wrong counts.
   Future<void> _readyToHost(PeripheralManager m) async {
-    if (_android && !await m.authorize()) {
-      throw BluetoothTrouble('Allow this app to use nearby devices in the system settings.', lasting: true);
-    }
     const on = BluetoothLowEnergyState.poweredOn;
     if (m.state == on) return;
     try {
