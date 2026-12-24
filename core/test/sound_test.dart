@@ -42,6 +42,21 @@ void main() {
   });
 
   final data = Uint8List.fromList(List.generate(200, (_) => r.nextInt(256)));
+  for (final p in [SoundProfile.standard, SoundProfile.robust]) {
+    test('${p.name}: the lowest volume still arrives in a room with some noise', () {
+      final tx = SoundSender(data, p), rx = SoundReceiver(p);
+      for (var i = 0; rx.result == null && i < tx.packets * 2; i++) {
+        final s = tx.packet(i);
+        for (var j = 0; j < s.length; j++) {
+          s[j] *= soundGain(0);
+        }
+        rx.add(room(s, noise: .008));
+      }
+      if (rx.result == null) rx.add(Float64List(20000));
+      expect(rx.result, data);
+    });
+  }
+
   for (final p in SoundProfile.all) {
     for (final (name, noise, echo, ppm) in [('clean', .001, .0, 0.0), ('echo and clock drift', .01, .5, 120.0), ('loud noise', p == SoundProfile.robust ? .25 : .1, .3, -80.0)]) {
       test('${p.name}: $name', () {
