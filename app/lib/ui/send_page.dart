@@ -121,6 +121,13 @@ class _SendPageState extends State<SendPage> {
             onTap: _to,
           ),
           Fold(
+            open: m.devices.isEmpty && m.bluetoothNotices.isNotEmpty,
+            child: ListTile(
+              leading: const Icon(Icons.info_outline_rounded),
+              title: Text(m.bluetoothNotices.firstOrNull ?? ''),
+            ),
+          ),
+          Fold(
             open: !m.bluetoothRunning,
             child: Column(children: [
               const Divider(),
