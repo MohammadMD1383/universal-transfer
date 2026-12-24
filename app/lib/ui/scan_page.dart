@@ -5,6 +5,7 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import 'fields.dart';
+import 'light_page.dart';
 import 'look.dart';
 import 'motion.dart';
 import 'shell.dart';
@@ -12,8 +13,9 @@ import 'shell.dart';
 /// Reads everything the app can show: pairing codes, single codes, grids and
 /// moving codes, and says what it found.
 class ScanPage extends StatefulWidget {
-  const ScanPage(this.m, {super.key});
+  const ScanPage(this.m, {super.key, this.sending = false});
   final AppModel m;
+  final bool sending;
   @override
   State<ScanPage> createState() => _ScanPageState();
 }
@@ -27,7 +29,7 @@ class _ScanPageState extends State<ScanPage> {
     resolution: CameraResolution.fullHd,
   );
   final _light = OpticalReceiver();
-  bool _done = false;
+  bool _done = false, _faceToFace = false;
 
   @override
   void dispose() {
@@ -39,6 +41,12 @@ class _ScanPageState extends State<ScanPage> {
     if (_done) return;
     var moved = false;
     for (final b in c.barcodes) {
+      if (DuplexLink.isFrame(b.bytes)) {
+        // Those need an answer from this screen, which a scan cannot give.
+        moved = moved || !_faceToFace;
+        _faceToFace = true;
+        continue;
+      }
       if (OpticalReceiver.isFrame(b.bytes)) {
         moved = _light.add(b.bytes) || moved;
         continue;
@@ -52,6 +60,14 @@ class _ScanPageState extends State<ScanPage> {
       return finishLight(context, widget.m, _light.result!, 'Light');
     }
     if (moved && mounted) setState(() {});
+  }
+
+  Future<void> _openFaceToFace() async {
+    _done = true;
+    // Many phones cannot have both cameras open at once.
+    await _scanner.stop();
+    if (!mounted) return;
+    await Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => FaceToFacePage(widget.m)));
   }
 
   Future<void> _single(String text) async {
@@ -99,6 +115,17 @@ class _ScanPageState extends State<ScanPage> {
               SmoothBar(_light.progress, color: Look.of(context).into),
               const SizedBox(height: 8),
               Text('${(_light.progress * 100).floor()}% of ${formatBytes(_light.length)}. Keep the whole code in view.'),
+            ] else if (_faceToFace) ...[
+              Text(
+                widget.sending
+                    ? 'The other device is set to face to face. Go back, open Light, and choose Face to face.'
+                    : 'The other device is set to face to face. This one has to show codes too.',
+                textAlign: TextAlign.center,
+              ),
+              if (!widget.sending) ...[
+                const SizedBox(height: 12),
+                FilledButton(onPressed: _openFaceToFace, child: const Text('Open face to face')),
+              ],
             ] else
               const Text('Point at the code on the other device.'),
           ]),
@@ -115,28 +142,29 @@ void goToActivity(AppModel m) => _go?.call(2);
 void goToSend() => _go?.call(0);
 
 Future<void> finishLight(BuildContext c, AppModel m, Uint8List data, String via) async {
+  final items = await openLight(c, data);
+  if (!c.mounted) return;
+  Navigator.pop(c);
+  if (items == null) return;
+  await m.keep(items, via);
+  goToActivity(m);
+}
+
+/// Unpacks what arrived, asking for the passphrase if it has one. Null when
+/// the person gives up or it cannot be opened, which it says.
+Future<List<ReceivedItem>?> openLight(BuildContext c, Uint8List data) async {
   String? pass;
   while (true) {
     try {
-      final items = await Bundle.unpack(data, passphrase: pass);
-      if (!c.mounted) return;
-      Navigator.pop(c);
-      await m.keep(items, via);
-      goToActivity(m);
-      return;
+      return await Bundle.unpack(data, passphrase: pass);
     } on WrongPassphrase catch (e) {
-      if (!c.mounted) return;
+      if (!c.mounted) return null;
       if (pass != null) toast(c, '$e');
       pass = await askText(c, title: 'Passphrase', label: 'Set on the sending device', action: 'Open');
-      if (pass == null) {
-        if (c.mounted) Navigator.pop(c);
-        return;
-      }
+      if (pass == null || !c.mounted) return null;
     } catch (e) {
-      if (!c.mounted) return;
-      Navigator.pop(c);
-      toast(c, 'What arrived could not be opened: ${AppModel.readable(e)}');
-      return;
+      if (c.mounted) toast(c, 'What arrived could not be opened: ${AppModel.readable(e)}');
+      return null;
     }
   }
 }

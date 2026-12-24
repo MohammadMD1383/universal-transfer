@@ -162,7 +162,7 @@ class _SendPageState extends State<SendPage> {
           icon: Icons.qr_code_scanner_rounded,
           title: 'Scan their code',
           note: 'The other device shows its code on Receive',
-          onTap: ready ? () => _open(context, ScanPage(m)) : null,
+          onTap: ready ? () => _open(context, ScanPage(m, sending: true)) : null,
         ),
         WayTile(
           icon: Icons.cable_rounded,
