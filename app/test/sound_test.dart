@@ -28,6 +28,8 @@ class _Speaker {
               MockStreamHandler.inline(onListen: (_, s) {
                 _events[id] = s;
               }));
+        case 'setVolume':
+          volume = (c.arguments as Map)['volume'] as double;
         case 'setSourceUrl':
           played.add((c.arguments as Map)['url'] as String);
           last = id;
@@ -44,6 +46,7 @@ class _Speaker {
   final _events = <String, MockStreamHandlerEventSink>{};
   final played = <String>[];
   late String last;
+  double? volume;
   bool broken = false;
 
   void finish() => _events[last]!.success({'event': 'audio.onComplete'});
@@ -98,6 +101,40 @@ void main() {
     await settle(t);
     expect(find.textContaining('Sound could not be played'), findsNothing);
     expect(s.dir.listSync().where((f) => f.path.endsWith('.wav')), isEmpty);
+    await t.pumpWidget(const SizedBox());
+    await settle(t);
+  });
+
+  testWidgets('the volume changes a running sound, is remembered, and leaves near-silent alone', (t) async {
+    final s = await open(t);
+    final m = t.widget<SoundSendPage>(find.byType(SoundSendPage)).m;
+    await t.runAsync(m.start);
+    await t.tap(find.text('Play'));
+    await settle(t, () => s.played.length == 1);
+    expect(s.volume, 1);
+    // In real time, because saving starts another program on Linux.
+    await t.runAsync(() => t.drag(find.byType(Slider), const Offset(-400, 0)));
+    await settle(t);
+    expect(find.text('20%'), findsOneWidget);
+    expect(s.volume, closeTo(.04, 1e-9), reason: 'heard at once');
+    s.finish();
+    await settle(t, () => s.played.length == 2);
+    expect(s.volume, closeTo(.04, 1e-9), reason: 'and in the next round');
+    await t.tap(find.text('Stop'));
+    await settle(t);
+
+    await settle(t, () => File('${s.dir.path}/settings.json').readAsStringSync().contains('"soundVolume":0.2'));
+    final later = AppModel(dataDir: s.dir, saveDirOverride: s.dir, network: false);
+    await t.runAsync(later.start);
+    expect(later.soundVolume, closeTo(.2, 1e-9));
+
+    await t.tap(find.text('Near-silent'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Play'));
+    await settle(t, () => s.played.length == 3);
+    expect(s.volume, 1);
+    await t.tap(find.text('Stop'));
+    await settle(t);
     await t.pumpWidget(const SizedBox());
     await settle(t);
   });

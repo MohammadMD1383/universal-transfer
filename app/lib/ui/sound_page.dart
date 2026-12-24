@@ -64,6 +64,19 @@ class _SoundSendPageState extends State<SoundSendPage> {
     }
   }
 
+  late double _volume = widget.m.soundVolume;
+
+  /// Near-silent is hard to hear for people and phones alike, so turning it
+  /// down would only break it.
+  bool get _canTurnDown => _p != SoundProfile.quiet;
+  double get _gain => _canTurnDown ? soundGain(_volume) : 1;
+
+  /// Heard at once, also in the middle of a sound.
+  void _turn(double v) {
+    setState(() => _volume = v);
+    _player?.setVolume(_gain).ignore();
+  }
+
   bool get _needsPass => _items.any((i) => i.kind.isSecret) && _pass == null;
 
   @override
@@ -109,7 +122,7 @@ class _SoundSendPageState extends State<SoundSendPage> {
         if (!current()) break;
         setState(() => _round = at ~/ tx.packets);
         final done = player.onPlayerComplete.first..ignore();
-        await player.play(DeviceFileSource(f.path));
+        await player.play(DeviceFileSource(f.path), volume: _gain);
         await done.timeout(const Duration(minutes: 5));
       }
     } catch (e) {
@@ -157,7 +170,7 @@ class _SoundSendPageState extends State<SoundSendPage> {
         appBar: AppBar(title: const Text('Send by sound')),
         body: PageBody(title: _playing ? 'Playing' : 'Play it to the other device', children: [
           Text(_playing
-              ? 'Turn the volume up and keep the devices close. ${_each == null ? '' : 'Each round takes ${max(1, _each!.inSeconds)} s. '}'
+              ? 'Keep the devices close${_canTurnDown ? '' : ' and turn this device all the way up'}. ${_each == null ? '' : 'Each round takes ${max(1, _each!.inSeconds)} s. '}'
                   '${_round > 0 ? 'Round ${_round + 1}, filling gaps. ' : ''}Stop when the other device has it.'
               : 'Open Receive, then Listen for sound on the other device, then press Play.'),
           const SizedBox(height: 24),
@@ -166,14 +179,38 @@ class _SoundSendPageState extends State<SoundSendPage> {
           SegmentedButton<SoundProfile>(
             segments: [for (final p in SoundProfile.all) ButtonSegment(value: p, label: Text(p.name))],
             selected: {_p},
+            // The tick would break "Standard" in two on a narrow phone.
+            showSelectedIcon: false,
             onSelectionChanged: _playing ? null : (s) => setState(() => _p = s.first),
           ),
           const SizedBox(height: 8),
           Text(switch (_p) {
             SoundProfile.robust => 'Slowest and hardest to disturb.',
-            SoundProfile.quiet => 'Pitched above what most adults hear. Some phones cannot play or hear it.',
+            SoundProfile.quiet => 'Pitched above what most adults hear. Some phones cannot play or hear it. Always at full volume, or it would not arrive.',
             _ => 'A good balance for a normal room.',
           }),
+          Fold(
+            open: _canTurnDown,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const SizedBox(height: 16),
+              Row(children: [
+                const Text('Volume'),
+                Expanded(
+                  child: Slider(
+                    value: _volume,
+                    min: kMinSoundVolume,
+                    divisions: 8,
+                    label: '${(_volume * 100).round()}%',
+                    semanticFormatterCallback: (v) => 'Volume ${(v * 100).round()}%',
+                    onChanged: _turn,
+                    onChangeEnd: (v) => widget.m.update(soundVolume: v),
+                  ),
+                ),
+                Text('${(_volume * 100).round()}%'),
+              ]),
+              const Text("Comes on top of this device's own volume. If the other device misses parts, turn it up or move closer."),
+            ]),
+          ),
           const SizedBox(height: 24),
           Align(
             alignment: Alignment.centerLeft,
