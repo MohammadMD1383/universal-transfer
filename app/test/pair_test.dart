@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,8 @@ import 'package:transfer_core/transfer_core.dart';
 import 'package:universal_transfer/model.dart';
 import 'package:universal_transfer/platform.dart';
 import 'package:universal_transfer/ui/pair.dart';
+
+import 'sound_test.dart' show Speaker;
 
 /// The phone's own side of NFC: what was switched on, and touches.
 class FakePhone {
@@ -61,6 +64,7 @@ class Yes implements Asker {
 
 void main() {
   final nav = GlobalKey<NavigatorState>();
+  setUpAll(Speaker.prepare);
 
   Future<AppModel> open(WidgetTester t, Widget Function(AppModel) page, {bool network = false}) async {
     final d = Directory.systemTemp.createTempSync('utpair');
@@ -138,10 +142,44 @@ void main() {
     await t.runAsync(() async => m.dispose());
   });
 
+  testWidgets('the code as a sound names the temporary network, and stops once the other device is there', (t) async {
+    FakePhone(t);
+    final d = Directory.systemTemp.createTempSync('utplay');
+    addTearDown(() => d.deleteSync(recursive: true));
+    final s = Speaker(t, d);
+    final m = await open(t, (m) => PairHere(m, sending: null));
+    m
+      ..hotspot = ('AndroidShare_1234', 'abcdefghijk2345')
+      ..add(const []);
+    await t.pump(const Duration(seconds: 1));
+    expect(find.textContaining('joins the temporary network by itself'), findsOneWidget);
+    Future<void> settle(bool Function() f) async {
+      for (var i = 0; i < 200 && !f(); i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await t.pump();
+      }
+    }
+
+    await t.tap(find.text('Play'));
+    await settle(() => s.played.isNotEmpty);
+    final ear = SoundReceiver(SoundProfile.standard)
+      ..addPcm16(Uint8List.sublistView(File(s.played.single).readAsBytesSync(), 44))
+      ..add(Float64List(48000));
+    final heard = Ticket.fromSound(ear.result!)!;
+    expect((heard.name, heard.ssid, heard.passphrase, heard.senderShows), ('Anna', 'AndroidShare_1234', 'abcdefghijk2345', false));
+    expect(find.text('Stop'), findsOneWidget);
+    m.activity.insert(0, Activity('Ben', sending: false, via: 'Wi-Fi'));
+    m.add(const []);
+    await settle(() => find.text('Play').evaluate().isNotEmpty);
+    expect(find.text('Play'), findsOneWidget);
+    m.activity.clear();
+    await close(t);
+  });
+
   testWidgets('the scanner lists devices to pick, and a bank card is not a phone', (t) async {
     final phone = FakePhone(t);
     var left = false;
-    final m = await open(t, (m) => PairThere(m, sending: false, onPaired: () => left = true));
+    final m = await open(t, (m) => PairThere(m, sending: false, onPaired: () => left = true, onHeard: (_) {}));
     await t.pump(const Duration(seconds: 1));
     await t.pump();
     expect(phone.reader, isTrue);

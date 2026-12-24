@@ -7,7 +7,8 @@ import 'util.dart';
 /// Everything a second device needs to connect with no typing: where we are,
 /// who we are, a one-time secret, and the temporary Wi-Fi network if one is up.
 ///
-/// The same bytes travel by QR code, NFC tap or Bluetooth.
+/// The same bytes travel by QR code, NFC tap or Bluetooth. By sound they leave
+/// out the secret, see [toSound].
 class Ticket {
   Ticket({
     required this.name,
@@ -24,6 +25,8 @@ class Ticket {
   final List<String> addresses;
   final int port;
   final Uint8List publicKey;
+
+  /// Empty in a ticket that came by sound.
   final Uint8List token;
   final String? ssid;
   final String? passphrase;
@@ -42,7 +45,7 @@ class Ticket {
       b.add(e.sublist(0, n));
     }
 
-    b.add([1, (senderShows ? 1 : 0) | (ssid != null ? 2 : 0)]);
+    b.add([1, (senderShows ? 1 : 0) | (ssid != null ? 2 : 0) | (token.isEmpty ? 4 : 0)]);
     b.add([port >> 8, port & 255]);
     b.add(publicKey);
     b.add(token);
@@ -76,7 +79,7 @@ class Ticket {
       if (take(1)[0] != 1) throw const FormatException('Newer version');
       final flags = take(1)[0];
       final pt = take(2);
-      final pub = take(32), token = take(16);
+      final pub = take(32), token = take(flags & 4 != 0 ? 0 : 16);
       final name = str();
       final n = take(1)[0];
       final ips = [for (var i = 0; i < n; i++) take(4).join('.')];
@@ -98,6 +101,38 @@ class Ticket {
       );
     } on RangeError {
       throw const FormatException('Damaged pairing code');
+    }
+  }
+
+  /// Everyone in the room hears a sound. So it carries no secret, and the two
+  /// devices check each other as if one had been picked from a list. Bytes are
+  /// expensive here: two addresses are enough.
+  Uint8List toSound() {
+    final v4 = addresses.where((a) => !a.contains(':'));
+    final b = Ticket(
+      name: name,
+      addresses: [...(v4.isEmpty ? addresses : v4).take(2)],
+      port: port,
+      publicKey: publicKey,
+      token: Uint8List(0),
+      ssid: ssid,
+      passphrase: passphrase,
+      senderShows: senderShows,
+    ).encode();
+    return concat([[_soundMark], b]);
+  }
+
+  /// Differs from how every [Bundle] starts.
+  static const _soundMark = 0x55;
+
+  /// Null when [d] is something else that was sent by sound.
+  static Ticket? fromSound(Uint8List d) {
+    if (d.isEmpty || d[0] != _soundMark) return null;
+    try {
+      final t = decode(Uint8List.sublistView(d, 1));
+      return t.token.isEmpty ? t : null;
+    } on FormatException {
+      return null;
     }
   }
 

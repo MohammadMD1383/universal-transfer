@@ -9,10 +9,11 @@ import 'activity_page.dart';
 import 'motion.dart';
 import 'pair.dart';
 import 'qr.dart';
+import 'shell.dart';
 
 /// Waits for the other device. One QR code for everyone: a device with the app
 /// connects directly, any other opens a page in its browser. A device with the
-/// app can also touch this one or pick it over Bluetooth.
+/// app can also touch this one, hear it or pick it over Bluetooth.
 class CodePage extends StatefulWidget {
   const CodePage(this.m, {super.key, required this.sending, this.pair = true});
   final AppModel m;
@@ -20,7 +21,7 @@ class CodePage extends StatefulWidget {
   /// Null when this device wants to receive.
   final List<SendItem>? sending;
 
-  /// Offers NFC and Bluetooth too, which only a device with the app can use.
+  /// Offers NFC, Bluetooth and sound too, which only a device with the app can use.
   final bool pair;
   @override
   State<CodePage> createState() => _CodePageState();
@@ -144,15 +145,18 @@ class _CodePageState extends State<CodePage> {
           else if (_busy || _qr == null)
             const SizedBox(height: 240, child: Center(child: CircularProgressIndicator()))
           else ...[
-            if (_wifiCode != null)
+            if (_wifiCode != null && !widget.pair)
               Wrap(alignment: WrapAlignment.center, spacing: 24, runSpacing: 24, children: [
-                _step('1. Without the app: join this Wi-Fi first', _wifiCode!, '${_wifi!.$1}\n${_wifi!.$2}'),
-                _step('2. Then scan this. With the app, start here', _qr!, _address),
+                _step('1. Join this Wi-Fi first', _wifiCode!, '${_wifi!.$1}\n${_wifi!.$2}'),
+                _step('2. Then scan this', _qr!, _address),
               ])
             else ...[
               SquareFit(max: 380, reserve: 330, child: Reveal(key: ObjectKey(_qr), child: QrGrid([_qr!], label: 'Pairing code'))),
               const SizedBox(height: 16),
-              Text('No camera? Open $_address and type ${_web!.pin}', textAlign: TextAlign.center),
+              if (_wifiCode == null)
+                Text('No camera? Open $_address and type ${_web!.pin}', textAlign: TextAlign.center)
+              else
+                const Text('Scan it inside the app on the other device. It joins the temporary network by itself.', textAlign: TextAlign.center),
             ],
           ],
           const SizedBox(height: 16),
@@ -170,7 +174,14 @@ class _CodePageState extends State<CodePage> {
                 ),
               ),
             ),
-          if (widget.pair) Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: PairHere(m, sending: widget.sending))),
+          if (widget.pair) Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: PairHere(m, sending: widget.sending, ready: !_busy && _qr != null))),
+          // Last, because the ways above need no second code.
+          if (widget.pair && !_busy && _error == null && _wifiCode != null) ...[
+            const SectionTitle('If the other device does not have the app'),
+            Center(child: _step('1. Join this Wi-Fi with its camera', _wifiCode!, '${_wifi!.$1}\n${_wifi!.$2}')),
+            const SizedBox(height: 16),
+            Text('2. Then scan the code at the top, or open $_address and type ${_web!.pin}', textAlign: TextAlign.center),
+          ],
           if (_note != null) Padding(padding: const EdgeInsets.only(top: 12), child: SwapText(_note!, align: TextAlign.center)),
           for (final r in _back)
             Reveal(key: ObjectKey(r), child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: Card(

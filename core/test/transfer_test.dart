@@ -384,4 +384,19 @@ void main() {
     expect(Ticket.tryParse('https://example.com/#t=xx'), null);
     expect(parseWifiQr(wifiQr('a;b', r'p\"q')), ('a;b', r'p\"q'));
   });
+
+  test('ticket by sound: short, without the secret, and not taken for anything else', () async {
+    final key = noise(32);
+    final t = Ticket(name: 'Xiaomi Redmi Note 13 Pro', addresses: ['192.168.43.1', '10.0.0.7', '10.0.0.8', 'fe80::1c2:33ff:fe44:5566'], port: 47800,
+        publicKey: key, token: Ticket.newToken(), ssid: 'AndroidShare_1234', passphrase: 'abcdefghijk2345', senderShows: false);
+    final d = t.toSound(), r = Ticket.fromSound(d)!;
+    expect(SoundSender(d, SoundProfile.standard).duration, lessThan(const Duration(seconds: 5)));
+    expect((r.name, r.port, r.ssid, r.passphrase, r.senderShows), (t.name, 47800, 'AndroidShare_1234', 'abcdefghijk2345', false));
+    expect(r.addresses, ['192.168.43.1', '10.0.0.7']);
+    expect(r.publicKey, key);
+    expect(r.token, isEmpty);
+    expect(Ticket.fromSound(await Bundle.pack([SendItem.text('hello')])), null);
+    expect(Ticket.fromSound(await Bundle.pack([SendItem.text('hello')], passphrase: 'moon')), null);
+    expect(Ticket.fromSound(Uint8List.sublistView(d, 0, 30)), null);
+  });
 }
