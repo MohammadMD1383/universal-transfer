@@ -30,13 +30,13 @@ need the same version.
 ## Needs real devices
 
 - Android: a second device joining the temporary network, NFC in both roles, Bluetooth, cable in both roles and with an iPhone, camera, microphone, choosing from the contacts app, location, installing an app in parts. Transfers with the screen off worked on the emulator, real phones save power harder.
-- iPhone and Mac: everything. The Swift code has only had a syntax check. It has never been compiled, because that needs a Mac.
-- Windows: everything. The app has never been compiled there, because that needs Windows.
+- iPhone and Mac: everything. Both compile on GitHub, but neither has been started yet.
+- Windows: everything. It compiles on GitHub, but has not been started yet.
 - Linux: hotspot, Bluetooth, cable and camera.
 - Network over IPv6 only: this test computer has no IPv6.
 - Light and sound speeds with a real camera, screen, speaker and room.
 
-`.github/workflows/build.yml` compiles all five as soon as the project is on GitHub. It has not run yet.
+`.github/workflows/build.yml` tests and compiles all five on GitHub at every push.
 
 ## What each pair can use
 
@@ -87,5 +87,5 @@ Sound suits short text and passwords. Even one photo would take hours.
 
 ## Before publishing in a store
 
-Your own Android signing key, an Apple developer account, and a decision on the
+An Apple developer account and a decision on the
 app's name and identifier (`app.universaltransfer.universal_transfer` for now).
