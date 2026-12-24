@@ -13,6 +13,7 @@ import 'motion.dart';
 import 'nearby.dart';
 import 'nfc_page.dart';
 import 'scan_page.dart';
+import 'share_app_page.dart';
 import 'shell.dart';
 import 'sound_page.dart';
 import 'thumb.dart';
@@ -139,6 +140,8 @@ class _SendPageState extends State<SendPage> {
               ),
             ]),
           ),
+          const Divider(),
+          ShareAppTile(m),
         ]),
       ),
     ]);

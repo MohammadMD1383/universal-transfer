@@ -149,6 +149,7 @@ class MainActivity : FlutterActivity() {
             "keepAwake" -> keepAwake(c.argument("on")!!, c.argument("text") ?: "", r)
             "multicast" -> r.ok(multicast(c.argument("on")!!))
             "listApps" -> r.later { files.apps() }
+            "ownApp" -> r.ok(files.own())
             "packApp" -> r.later { files.pack(c.argument("package")!!) }
             "installApp" -> r.later { files.install(c.argument("uri")!!) }
             "openDownloads" -> r.ok(start(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)))

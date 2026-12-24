@@ -240,6 +240,9 @@ class Files(private val c: Context) {
             .sortedBy { (it["name"] as String).lowercase() }
     }
 
+    /** This app's own APK. Null if it was installed in parts, which only an app like this one can install. */
+    fun own(): String? = c.applicationInfo.run { sourceDir.takeIf { splitSourceDirs.isNullOrEmpty() } }
+
     /** Puts the parts of an app in one file. They are packed already. */
     fun pack(name: String): String {
         val a = c.packageManager.getApplicationInfo(name, 0)

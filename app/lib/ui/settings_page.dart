@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../model.dart';
 import '../platform.dart';
 import 'fields.dart';
+import 'share_app_page.dart';
 import 'shell.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -45,6 +46,8 @@ class SettingsPage extends StatelessWidget {
                   : 'Files app, On My iPhone, Universal Transfer'),
             ),
         ], indent: 16),
+        const SizedBox(height: 12),
+        Card(child: ShareAppTile(m)),
         const SectionTitle('Safety'),
         TileGroup([
           ListTile(
