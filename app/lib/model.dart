@@ -30,7 +30,7 @@ class Device {
   final BleFound? ble;
 }
 
-/// What the cable and Bluetooth pages hold ready. The device at the other end
+/// What the cable, Bluetooth and code pages hold ready. The device at the other end
 /// can fetch it while the page is open, and at no other time.
 class Offering {
   Offering(this.items);
@@ -551,6 +551,10 @@ class AppModel extends ChangeNotifier {
     }
   }
 
+  /// A page shows the temporary network's codes, so the end of one transfer
+  /// must not take the network away.
+  bool holdWifi = false;
+
   FastPath _fastPath() {
     final token = Ticket.newToken();
     final w = Completer<SecureSession>();
@@ -562,6 +566,7 @@ class AppModel extends ChangeNotifier {
       waitForPeer: () => w.future,
       startHotspot: canHostWifi ? startHotspot : null,
       joinWifi: canJoinWifi ? joinWifi : null,
+      hosting: hotspot != null,
     );
   }
 
@@ -619,7 +624,7 @@ class AppModel extends ChangeNotifier {
       return g.iSend || g.peerSends;
     } finally {
       _talking.remove(s);
-      if (fast) unawaited(stopWifi());
+      if (fast && !holdWifi) unawaited(stopWifi());
     }
   }
 
@@ -897,7 +902,7 @@ class AppModel extends ChangeNotifier {
         }
       }, intent: intent);
 
-  /// Fetches what a device on its Bluetooth page holds ready.
+  /// Fetches what a device on its Bluetooth or code page holds ready.
   Future<Activity> fetchFrom(Device d) => _to(d, const [], intent: 'pull');
 
   /// After scanning a code or tapping: joins the temporary network if there is
@@ -966,10 +971,10 @@ class AppModel extends ChangeNotifier {
   /// [reader] decides which phone reads and which answers. [everything] keeps
   /// the whole transfer on NFC, for when there is no Wi-Fi at all. Nothing is
   /// listed before the first touch.
-  Future<void> overNfc({required bool reader, required bool everything, required List<SendItem> items, required void Function() onTouch}) async {
-    Future<ByteChannel> open([void Function()? touched]) =>
-        reader ? openNfcReader(onTouch: touched) : openNfcCard(onTouch: touched);
-    ByteChannel? first = await open(onTouch);
+  Future<void> overNfc({required bool reader, required bool everything, required List<SendItem> items, required void Function() onTouch, void Function()? onReady}) async {
+    Future<ByteChannel> open([void Function()? ready, void Function()? touched]) =>
+        reader ? openNfcReader(onReady: ready, onTouch: touched) : openNfcCard(onReady: ready, onTouch: touched);
+    ByteChannel? first = await open(onReady, onTouch);
     await _direct('Tapped phone', 'NFC', items, () async {
       final c = first;
       first = null;

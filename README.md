@@ -24,6 +24,9 @@ cut into pieces that travel over several encrypted connections at once, each on 
 own processor core (`lanes.dart`). Light and sound are mostly one-way, so they use a
 repeating code that fills gaps (`fountain.dart`) instead.
 
+Bluetooth and NFC also serve only to pair: both devices then move to Wi-Fi when they can
+(`exchange.dart`). The screens that show and scan the QR code offer them too (`app/lib/ui/pair.dart`).
+
 An iPhone on the cable is reached through the system's own service on computers
 (`usbmux.dart`) and by speaking its protocol directly from an Android phone
 (`usbmux_host.dart`). Android phones use Android's accessory protocol.

@@ -16,7 +16,7 @@ need the same version.
 - Direct network cable without a router: two separated networks joined by a virtual cable, 60 MB identical.
 - Own Bonjour on Linux against the system's Avahi: each sees the other.
 - Browser page in Chrome: every kind of data shown, opened with the scanned code and with only the address and the 6-digit number, password shown, files stored only after a yes, a refusal shown.
-- Codes on screen (`app/test/light_test.dart`): drawn, tilted, blurred, given noise, read by the app's own scanner, at every density. Face to face, both directions.
+- Codes on screen (`app/test/light_test.dart`): drawn, tilted, blurred, given noise, read by the app's own scanner, at every density. Face to face, both directions, and with one side only receiving (`app/test/face_to_face_test.dart`, camera left out).
 - Speed: 600 MB between two processes on one computer at about 270 MB/s, encrypted and checked. Plain HTTP without encryption did 290 to 370 MB/s on the same computer.
 - Engine tests: published encryption vectors, resume after a break, damaged partial files, unsafe file names, a stranger relaying in the middle.
 
@@ -27,6 +27,7 @@ need the same version.
 - iPhone on a computer's cable, NFC exchange, Bluetooth packets with losses, sound with echo and noise, choosing hotspot or shared network.
 - Bluetooth between two Android phones: a stand-in for the plugin (`app/test/bluetooth_test.dart`): finding, connecting after a failed attempt, a file, Bluetooth switched off and on, and what is said when something is wrong.
 - Being found over Bluetooth on Linux: a stand-in for the system's Bluetooth service.
+- Pairing by touch beside the code, then sending over the network (`app/test/pair_test.dart`): a stand-in for the phone's NFC.
 
 ## Needs real devices
 

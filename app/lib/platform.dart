@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:transfer_core/transfer_core.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -28,7 +29,11 @@ class Native {
   static const _m = MethodChannel('universal_transfer/native');
   static const _e = EventChannel('universal_transfer/events');
   static bool get isPhone => Platform.isAndroid || Platform.isIOS;
-  static bool get _present => isPhone || Platform.isMacOS;
+  static bool get _present => isPhone || Platform.isMacOS || pretend;
+
+  /// Lets tests stand in for the phone's side.
+  @visibleForTesting
+  static bool pretend = false;
 
   static final Stream<Map<Object?, Object?>> events = _present
       ? _e.receiveBroadcastStream().map((e) => e as Map<Object?, Object?>).asBroadcastStream()
@@ -101,8 +106,24 @@ class Native {
   }
 }
 
-/// This phone answering as an NFC card. Android only.
-Future<NfcCardChannel> openNfcCard({void Function()? onTouch}) async {
+/// Counts who asked for NFC last. The phone has only one, and whoever had it
+/// before must not switch it off for the next.
+int get nfcTurn => _nfcTurn;
+int _nfcTurn = 0;
+
+/// Ends the wait of a card that was never touched.
+void Function()? _unwait;
+
+int _takeNfc() {
+  _unwait?.call();
+  _unwait = null;
+  return ++_nfcTurn;
+}
+
+/// This phone answering as an NFC card. Android only. [onReady] says that it
+/// can be touched now. Never completes when someone else takes NFC over.
+Future<NfcCardChannel> openNfcCard({void Function()? onReady, void Function()? onTouch}) async {
+  final turn = _takeNfc();
   final done = Completer<NfcCardChannel>();
   NfcCardChannel? ch;
   var used = false;
@@ -120,8 +141,9 @@ Future<NfcCardChannel> openNfcCard({void Function()? onTouch}) async {
         }
         final fresh = ch = NfcCardChannel(onClose: () async {
           await sub.cancel();
-          await Native.call<void>('nfcCard', {'on': false});
+          if (turn == _nfcTurn) await Native.call<void>('nfcCard', {'on': false});
         });
+        _unwait = null;
         onTouch?.call();
         Native.call<void>('nfcReply', {'data': NfcCardChannel.selected});
         if (!done.isCompleted) done.complete(fresh);
@@ -133,32 +155,46 @@ Future<NfcCardChannel> openNfcCard({void Function()? onTouch}) async {
       ch?.lost();
     }
   });
+  _unwait = () => sub.cancel();
   await Native.call<void>('nfcCard', {'on': true});
+  if (turn == _nfcTurn) onReady?.call();
   return done.future;
 }
 
-Future<void> cancelNfc() async {
+/// With [turn], only while NFC still belongs to it.
+Future<void> cancelNfc({int? turn}) async {
+  if (turn != null && turn != _nfcTurn) return;
+  _takeNfc();
   try {
-    await Native.call<void>('nfcCard', {'on': false});
-    await Native.call<void>('nfcReader', {'on': false});
+    // Both at once, so that neither comes after someone's next start.
+    await Future.wait([
+      Native.call<void>('nfcCard', {'on': false}),
+      Native.call<void>('nfcReader', {'on': false}),
+    ]);
   } catch (_) {}
 }
 
-/// This phone reading the other one. Android and iPhone.
-Future<NfcReaderChannel> openNfcReader({void Function()? onTouch}) async {
-  final tag = Native.on('nfcTag').first;
+/// This phone reading the other one. Android and iPhone. A touched card that
+/// is not the app, such as a bank card, is an error and not a touch. Never
+/// completes when someone else takes NFC over.
+Future<NfcReaderChannel> openNfcReader({void Function()? onReady, void Function()? onTouch}) async {
+  final turn = _takeNfc();
+  final tag = Native.on('nfcTag').firstWhere((_) => turn == _nfcTurn);
   await Native.call<void>('nfcReader', {'on': true});
+  if (turn == _nfcTurn) onReady?.call();
   final t = await tag;
   if (t['error'] != null) throw ChannelClosed('${t['error']}');
-  onTouch?.call();
   final max = ((t['max'] as int?) ?? 250).clamp(64, 4000);
   final c = NfcReaderChannel(
     (a) async => (await Native.call<Uint8List>('nfcSend', {'data': a})) ?? Uint8List(0),
     maxSend: max,
     maxReceive: max,
-    onClose: () async => Native.call<void>('nfcReader', {'on': false}),
+    onClose: () async {
+      if (turn == _nfcTurn) await Native.call<void>('nfcReader', {'on': false});
+    },
   );
   await c.start();
+  onTouch?.call();
   return c;
 }
 
