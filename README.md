@@ -37,6 +37,9 @@ leaves this device, amber is what comes to it. `motion.dart` has the shared move
 progress on it. Every one of them stands still when the system or Settings asks for fewer
 animations (`calm(context)`), and `Pace` slows them down while a transfer needs the processor.
 
+"Share this app" (`app/lib/ui/share_app_page.dart`, on Send and in Settings) passes on the phone's own APK or
+the download link of the newest release. It relies on the file names in `build.yml`.
+
 ## Set up
 
 1. Flutter 3.50.4 (Dart 3.14).
