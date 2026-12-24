@@ -47,6 +47,8 @@ void main() {
   final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   late Directory tmp;
   final open = <AppModel>[];
+  // Test files run at the same time and see each other's devices on the network,
+  // so every file has its own names.
   Future<(AppModel, Person)> device(String name) async {
     final d = Directory('${tmp.path}/$name')..createSync();
     File('${d.path}/settings.json').writeAsStringSync('{"name":"$name","bluetooth":false}');
@@ -88,8 +90,8 @@ void main() {
   for (final way in ['network', 'Bluetooth']) {
     for (final senderPicks in [true, false]) {
       test('$way, ${senderPicks ? 'the sender' : 'the receiver'} picks the other: found, checked once, sent', () async {
-        final (a, pa) = await device('Anna');
-        final (b, pb) = await device('Ben');
+        final (a, pa) = await device('Hana');
+        final (b, pb) = await device('Ivan');
         if (way == 'Bluetooth') {
           Spot spot(int n) => Spot(UUID.fromString('00000000-0000-0000-0000-00000000000$n'));
           final ha = FakeHost(), hb = FakeHost(), sa = spot(1), sb = spot(2);
@@ -103,15 +105,15 @@ void main() {
           cb.see(sa, a.shortId);
         }
         List<Device> near(AppModel m) => way == 'Bluetooth' ? m.bluetoothDevices : m.devices;
-        await until(() => near(a).any((d) => d.name == 'Ben') && near(b).any((d) => d.name == 'Anna'), 'finding');
+        await until(() => near(a).any((d) => d.name == 'Ivan') && near(b).any((d) => d.name == 'Hana'), 'finding');
 
         Future<void> go() async {
           if (senderPicks) {
             a.add(things());
-            await a.sendTo(near(a).firstWhere((d) => d.name == 'Ben'));
+            await a.sendTo(near(a).firstWhere((d) => d.name == 'Ivan'));
           } else {
             final o = a.offer(things());
-            await b.fetchFrom(near(b).firstWhere((d) => d.name == 'Anna'));
+            await b.fetchFrom(near(b).firstWhere((d) => d.name == 'Hana'));
             a.withdraw(o);
           }
           await arrived(a, b);
@@ -156,9 +158,9 @@ void main() {
         test('NFC, this phone ${reads ? 'reads' : 'answers'} and ${sends ? 'sends' : 'receives'}, '
             '${everything ? 'all of it by NFC, moved apart once' : 'then the network'}', () async {
           final phone = FakePhone.on(messenger);
-          final (m, p) = await device('Anna');
+          final (m, p) = await device('Hana');
           final got = Directory('${tmp.path}/other');
-          final other = LocalIdentity(keys: await KeyPairBytes.generate(), device: const DeviceInfo('Ben', 'android'));
+          final other = LocalIdentity(keys: await KeyPairBytes.generate(), device: const DeviceInfo('Ivan', 'android'));
           const words = 'a password, or a short note';
           var touched = false;
           final mine = m.overNfc(
