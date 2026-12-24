@@ -1,11 +1,11 @@
 # Universal Transfer
 
+[![Build](https://github.com/MohammadMD1383/universal-transfer/actions/workflows/build.yml/badge.svg)](https://github.com/MohammadMD1383/universal-transfer/actions/workflows/build.yml)
+
 Sends text, links, passwords, logins, photos, voice, files, folders, contacts, places,
 calendar events, Wi-Fi networks and Android apps between Android, iPhone, Linux,
 Windows and Mac, over whatever connects the two devices. A receiver without the app
 uses a web page.
-
-Specification: `../technical_analysis_structured.md` in the project's shared folder.
 
 ## Where things are
 
@@ -15,7 +15,7 @@ Specification: `../technical_analysis_structured.md` in the project's shared fol
 | `app/lib/` | The app. `model.dart` holds the logic, `ui/` the screens, `bluetooth.dart` and `bluez_host.dart` Bluetooth, `platform.dart` the bridge to phone code. |
 | `app/android/app/src/main/kotlin/` | Android: hotspot, NFC, USB, share menu, contacts, Downloads, installing apps, background transfers. |
 | `app/ios/Runner/`, `app/macos/Runner/`, `app/apple/` | iPhone and Mac: joining Wi-Fi, NFC reading, direct Apple-to-Apple link. |
-| `.github/workflows/build.yml` | Builds all five systems on GitHub once the project is pushed there. |
+| `.github/workflows/build.yml` | Tests and builds all five systems on GitHub, and publishes releases. |
 
 Every way to connect is a `ByteChannel` (`core/lib/src/channel.dart`). Encryption
 (`session.dart`, Noise XX), the 4-digit code, resume and checksums sit above it, so
@@ -62,7 +62,24 @@ switched on for its identifier in the Apple developer account.
 This makes one APK per processor: `arm64-v8a` for nearly every phone since 2017,
 `armeabi-v7a` for older ones, `x86_64` for emulators.
 
-The APKs are signed with a debug key. Replace it in `app/android/app/build.gradle.kts` before publishing.
+APKs built on GitHub are signed with the release key, kept in the repository's secrets. On your own
+computer they get a debug key, unless `ANDROID_KEYSTORE` (path), `ANDROID_KEYSTORE_PASSWORD` and
+`ANDROID_KEY_ALIAS` are set.
+
+## Release
+
+Every push is tested and built for all systems; the builds are attached to the run under
+[Actions](https://github.com/MohammadMD1383/universal-transfer/actions). To publish a version, raise
+both numbers of `version:` in `app/pubspec.yaml` (`1.0.1+2`), commit, then:
+
+```
+git tag v1.0.1
+git push origin master v1.0.1
+```
+
+When all tests and builds pass, they appear under
+[Releases](https://github.com/MohammadMD1383/universal-transfer/releases). The Mac app is not signed
+by Apple, so a Mac asks before opening it. There is no iPhone download, that needs an Apple developer account.
 
 ## Test
 

@@ -29,11 +29,20 @@ android {
         versionName = flutter.versionName
     }
 
+    // The release key is outside the project. Without ANDROID_KEYSTORE, builds are signed with a debug key.
+    val keystore = System.getenv("ANDROID_KEYSTORE")
+    if (!keystore.isNullOrEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         release {
-            // Replace with your own signing key before publishing in a store.
-
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (keystore.isNullOrEmpty()) "debug" else "release")
         }
     }
 }
