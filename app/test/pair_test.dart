@@ -11,9 +11,9 @@ import 'package:universal_transfer/ui/pair.dart';
 
 /// The phone's own side of NFC: what was switched on, and touches.
 class FakePhone {
-  FakePhone(this.t) {
+  FakePhone(WidgetTester t) : this.on(t.binding.defaultBinaryMessenger);
+  FakePhone.on(this.b) {
     Native.pretend = true;
-    final b = t.binding.defaultBinaryMessenger;
     b.setMockMethodCallHandler(const MethodChannel('universal_transfer/events'), (_) async => null);
     b.setMockMethodCallHandler(const MethodChannel('universal_transfer/native'), (c) async {
       final a = c.arguments as Map<Object?, Object?>?;
@@ -23,7 +23,7 @@ class FakePhone {
         case 'nfcReader':
           reader = a!['on']! as bool;
         case 'nfcSend':
-          return Uint8List.fromList([0x6A, 0x82]); // a card, but not this app
+          return other?.call(a!['data']! as Uint8List) ?? Uint8List.fromList([0x6A, 0x82]);
         case 'nfcReply':
           final r = _reply;
           _reply = null;
@@ -32,11 +32,14 @@ class FakePhone {
       return null;
     });
   }
-  final WidgetTester t;
+  final TestDefaultBinaryMessenger b;
+
+  /// What this phone reads. Without it, a card that is not this app.
+  Uint8List Function(Uint8List)? other;
   bool card = false, reader = false;
   Completer<Uint8List>? _reply;
 
-  Future<void> event(Map<String, Object?> e) => t.binding.defaultBinaryMessenger.handlePlatformMessage(
+  Future<void> event(Map<String, Object?> e) => b.handlePlatformMessage(
       'universal_transfer/events', const StandardMethodCodec().encodeSuccessEnvelope(e), (_) {});
 
   /// What another phone's reader gets back.

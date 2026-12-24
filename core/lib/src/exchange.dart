@@ -76,6 +76,7 @@ Future<Agreement> agree(
       'host': fast.startHotspot != null,
       'join': fast.joinWifi != null,
       'up': fast.hosting,
+      'says': true,
     },
   });
   final p = first ?? await s.readJson();
@@ -104,13 +105,41 @@ Future<Agreement> agree(
     }
   }
 
+  // The slow link may end as soon as the network has taken over, or before
+  // that: people move two phones apart after one tap, and Android ends NFC
+  // itself when it asks whether to join a network. So the other device arriving
+  // over the network counts as much as its word, for [after] the link is gone.
+  final arriving = fast.waitForPeer();
+  Future<(SecureSession?, Map<String, dynamic>)> hear(Duration limit, {required Duration after}) {
+    Future<(SecureSession?, Map<String, dynamic>)> word() async {
+      try {
+        return (null, await s.readJson());
+      } catch (_) {
+        final n = await Future.any<SecureSession?>([arriving, Future.delayed(after)]);
+        if (n == null) rethrow;
+        return (n, const <String, dynamic>{});
+      }
+    }
+
+    return Future.any([arriving.then((n) => (n, const <String, dynamic>{})), word()]).timeout(limit);
+  }
+
+  /// For when the network link is up already, and is itself the message.
+  Future<void> say(Map<String, dynamic> m) async {
+    try {
+      await s.sendJson(m);
+    } catch (_) {}
+  }
+
   // 1. Already on the same network? Each side tries, because a firewall may
   // let only one of them in.
-  onStatus?.call('Looking for a faster connection');
+  final hold = s.channel.physical ? '. Keep the phones together' : '';
+  onStatus?.call('Looking for a faster connection$hold');
   for (final mine in [s.initiator, !s.initiator]) {
     if (!mine) {
-      if ((await s.readJson())['lan'] != true) continue;
-      final n = await fast.waitForPeer().timeout(const Duration(seconds: 20));
+      final (came, m) = await hear(const Duration(seconds: 60), after: const Duration(seconds: 3));
+      if (came == null && m['lan'] != true) continue;
+      final n = came ?? await arriving.timeout(const Duration(seconds: 20));
       unawaited(s.close());
       return on(n);
     }
@@ -118,8 +147,10 @@ Future<Agreement> agree(
     try {
       n = await reach((p['ips'] as List).cast<String>(), p['port'] as int, 1);
     } catch (_) {}
-    await s.sendJson({'t': 'path', 'lan': n != null});
-    if (n != null) {
+    if (n == null) {
+      await s.sendJson({'t': 'path', 'lan': false});
+    } else {
+      await say({'t': 'path', 'lan': true});
       unawaited(s.close());
       return on(n);
     }
@@ -134,7 +165,7 @@ Future<Agreement> agree(
   final iGoFirst = up is bool && up != fast.hosting ? fast.hosting : s.initiator;
   final iHost = iCan && (iGoFirst || !peerCan);
   if (iHost) {
-    onStatus?.call('Creating a temporary Wi-Fi network');
+    onStatus?.call('Creating a temporary Wi-Fi network$hold');
     try {
       final (ssid, pass) = await fast.startHotspot!();
       await s.sendJson({'t': 'ap', 'ssid': ssid, 'pass': pass, 'ips': await fast.addresses()});
@@ -142,9 +173,14 @@ Future<Agreement> agree(
       await s.sendJson({'t': 'ap'});
       return on(s);
     }
-    final m = await s.readJson().timeout(const Duration(seconds: 75));
-    if (m['ok'] != true) return on(s);
-    final n = await fast.waitForPeer().timeout(const Duration(seconds: 20));
+    var (came, m) = await hear(const Duration(seconds: 75), after: Duration.zero);
+    // It has the name of the network, so it can come without another word.
+    if (came == null && m['t'] == 'joining') {
+      onStatus?.call('Waiting for the other device to join the temporary Wi-Fi');
+      (came, m) = await hear(const Duration(seconds: 75), after: const Duration(seconds: 60));
+    }
+    if (came == null && m['ok'] != true) return on(s);
+    final n = came ?? await arriving.timeout(const Duration(seconds: 20));
     unawaited(s.close());
     return on(n);
   }
@@ -152,10 +188,14 @@ Future<Agreement> agree(
     onStatus?.call('Joining the other device\'s temporary Wi-Fi');
     final m = await s.readJson().timeout(const Duration(seconds: 30));
     if (m['ssid'] == null) return on(s);
+    if (p['says'] == true) {
+      await s.sendJson({'t': 'joining'});
+      await Future<void>.delayed(const Duration(milliseconds: 200)); // to get across before the question
+    }
     try {
       await fast.joinWifi!(m['ssid'] as String, m['pass'] as String);
       final n = await reach((m['ips'] as List).cast<String>(), p['port'] as int, 12);
-      await s.sendJson({'t': 'joined', 'ok': true});
+      await say({'t': 'joined', 'ok': true});
       unawaited(s.close());
       return on(n);
     } catch (_) {

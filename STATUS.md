@@ -3,6 +3,29 @@
 Versions from before 2026-12-23 19:00 UTC do not connect to later ones: both devices
 need the same version.
 
+## Every way against every step
+
+"Yes" means that a test does it from end to end between two copies of the app, or between the
+app and the engine, with a stand-in for the radio, cable, camera, speaker or microphone
+(`app/test/matrix_test.dart`, `app/test/one_way_test.dart`, `core/test/exchange_test.dart`).
+What was also tried on hardware is in the next chapters. "-" means that the way has no such step.
+
+| Way | Find | Pair | Check who it is | Send and receive |
+| --- | --- | --- | --- | --- |
+| Same network | Yes, by itself | Yes, remembered after the first time | Yes: 4 digits, QR code or touch | Yes, either side can start |
+| Code on the screen | - | Yes, by scanning, touch or Bluetooth | Yes, by the code itself | Yes, both directions |
+| Bluetooth | Yes, by itself | Yes, remembered | Yes: 4 digits, QR code or touch | Yes, either side can start. Moves to Wi-Fi when it can |
+| NFC | By touch | Yes | Yes, by the touch itself | Yes, both directions and both roles. By Wi-Fi, or all of it by NFC |
+| Cable, Android | Yes, by itself | Yes | Yes, by the cable itself | Yes, both directions |
+| Cable, iPhone | Yes, by itself | Yes, remembered | Yes: 4 digits, QR code or touch | Yes, both directions |
+| Temporary Wi-Fi | - | Yes, through a code, Bluetooth or NFC | Yes, as with what paired it | Yes, both directions |
+| Light, one way | - | - | - (passphrase if wanted) | Yes, one direction |
+| Light, face to face | By facing each other | - | - (encrypted, for this transfer only) | Yes, both directions |
+| Sound | - | - | - (passphrase, required for passwords) | Yes, one direction |
+| Browser page | - | By the code or 6 digits | Yes, by the code or 6 digits | Yes, both directions |
+
+Light and sound have nothing to find or pair with: whoever sees or hears it can receive it.
+
 ## Tested by running it
 
 - Laptop and phone, final builds: a picture and a link from Android's share menu to Linux, identical. Shortly before: a film and a folder from Linux to the phone, finished with the phone's screen off.
@@ -27,6 +50,7 @@ need the same version.
 - iPhone on a computer's cable, NFC exchange, Bluetooth packets with losses, sound with echo and noise, choosing hotspot or shared network.
 - Bluetooth between two Android phones: a stand-in for the plugin (`app/test/bluetooth_test.dart`): finding, connecting after a failed attempt, a file, Bluetooth switched off and on, and what is said when something is wrong.
 - Being found over Bluetooth on Linux: a stand-in for the system's Bluetooth service.
+- Touching two phones and moving them apart at once: Wi-Fi takes over all the same, on the same network and with a temporary one from either side.
 - Pairing by touch beside the code, then sending over the network (`app/test/pair_test.dart`): a stand-in for the phone's NFC.
 
 ## Needs real devices

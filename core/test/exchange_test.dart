@@ -12,9 +12,14 @@ class Dev {
   final arrived = Completer<SecureSession>();
   String? hosted, joined;
   bool canHost = false, canJoin = false, visible = false, up = false;
+
+  /// Runs when someone reaches this device over the network, and when this
+  /// device joins the other's.
+  Future<void> Function()? onReached, onJoin;
   static Future<Dev> make(String n) async {
     final d = Dev()..me = await who(n);
     d.srv = await LanServer.bind((ch) async {
+      await d.onReached?.call();
       try {
         d.arrived.complete(await SecureSession.accept(ch, d.me,
             findToken: (id) => bytesEqual(id, SecureSession.tokenId(d.token)) ? d.token : null));
@@ -30,15 +35,21 @@ class Dev {
     waitForPeer: () => arrived.future,
     startHotspot: canHost ? () async => (hosted = 'net', 'pw') : null,
     hosting: up,
-    joinWifi: canJoin ? (s, p) async => joined = '$s/$p' : null,
+    joinWifi: canJoin
+        ? (s, p) async {
+            joined = '$s/$p';
+            await onJoin?.call();
+          }
+        : null,
   );
 }
 
 void main() {
-  Future<(Agreement, Agreement, Dev, Dev)> run(void Function(Dev, Dev) set) async {
+  Future<(Agreement, Agreement, Dev, Dev)> run(void Function(Dev, Dev) set, {bool apart = false}) async {
     final a = await Dev.make('A'), b = await Dev.make('B');
     set(a, b);
     final (x, y) = MemoryChannel.pair();
+    if (apart) a.onReached = b.onReached = a.onJoin = b.onJoin = x.close;
     final s = await Future.wait([SecureSession.connect(x, a.me), SecureSession.accept(y, b.me)]);
     final r = await Future.wait([
       agree(s[0], a.me, send: false, fast: a.path),
@@ -76,6 +87,20 @@ void main() {
     expect([a.hosted, b.hosted, a.joined], [null, 'net', 'net/pw']);
     expect(x.session.channel.host, isNotNull);
   });
+  // One tap by NFC, or two devices that lose each other over Bluetooth. Android
+  // ends NFC by itself when it asks whether to join the network.
+  for (final (what, set) in <(String, void Function(Dev, Dev))>[
+    ('same network', (a, b) => b.visible = true),
+    ('same network, only the other way', (a, b) => a.visible = true),
+    ('hotspot of the one who connected', (a, b) => a.canHost = b.canJoin = true),
+    ('hotspot of the other', (a, b) => b.canHost = a.canJoin = true),
+  ]) {
+    test('moved apart once Wi-Fi takes over: $what', () async {
+      final (x, y, _, _) = await run(set, apart: true);
+      expect(x.session.channel.host, isNotNull);
+      expect(y.session.channel.host, isNotNull);
+    });
+  }
   test('nothing faster: stays on the first link', () async {
     final (x, y, _, _) = await run((a, b) {});
     expect(x.session.channel.host, isNull);
