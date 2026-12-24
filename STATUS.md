@@ -51,6 +51,7 @@ Light and sound have nothing to find or pair with: whoever sees or hears it can 
 - Bluetooth between two Android phones: a stand-in for the plugin (`app/test/bluetooth_test.dart`): finding, connecting after a failed attempt, a file, Bluetooth switched off and on, and what is said when something is wrong.
 - Being found over Bluetooth on Linux: a stand-in for the system's Bluetooth service.
 - Touching two phones and moving them apart at once: Wi-Fi takes over all the same, on the same network and with a temporary one from either side.
+- The page that explains and asks for permissions on the first start (`app/test/permissions_test.dart`): a stand-in for the system's questions.
 - Pairing by touch beside the code, then sending over the network (`app/test/pair_test.dart`): a stand-in for the phone's NFC.
 
 ## Needs real devices

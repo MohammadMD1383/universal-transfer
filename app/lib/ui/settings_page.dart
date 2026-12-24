@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../model.dart';
 import '../platform.dart';
 import 'fields.dart';
+import 'permissions_page.dart';
 import 'share_app_page.dart';
 import 'shell.dart';
 
@@ -109,6 +110,13 @@ class SettingsPage extends StatelessWidget {
         ], indent: 16),
         const SectionTitle('Privacy'),
         TileGroup([
+          if (Native.hasPermissions)
+            ListTile(
+              title: const Text('Permissions'),
+              subtitle: const Text('What this app may use, and what for.'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => PermissionsPage(m))),
+            ),
           SwitchListTile(
             title: const Text('Remember finished transfers'),
             subtitle: const Text('On this device only. Text and passwords are never kept.'),

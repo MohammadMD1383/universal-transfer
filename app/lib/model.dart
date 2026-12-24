@@ -88,6 +88,13 @@ class AppModel extends ChangeNotifier {
   /// How the app looks, and whether it keeps still.
   final ValueNotifier<(Shade, bool)> looks = ValueNotifier((Shade.system, false));
 
+  /// While true, the first start explains what the app may be allowed to use.
+  /// Whatever makes the system ask waits until that is done.
+  final ValueNotifier<bool> introducing = ValueNotifier(false);
+
+  /// As they were at the start.
+  List<Permission> permissions = const [];
+
   /// Null until the person has decided. Phones ask for permission, so it is
   /// not switched on by itself there.
   bool? bluetooth;
@@ -136,6 +143,10 @@ class AppModel extends ChangeNotifier {
     looks.value = (Shade.values.asNameMap()[j['shade']] ?? Shade.system, j['still'] as bool? ?? false);
     // Windows and Linux ask nothing before Bluetooth is used.
     bluetooth = j['bluetooth'] as bool? ?? (Platform.isWindows || Platform.isLinux ? true : null);
+    if (j['introduced'] != true) {
+      permissions = await Native.permissions();
+      introducing.value = permissions.any((p) => p.state != PermissionState.allowed);
+    }
     final saved = j['folder'] as String?;
     saveDir = saveDirOverride ??
         (saved != null && !Native.isPhone && await Directory(saved).exists()
@@ -167,12 +178,31 @@ class AppModel extends ChangeNotifier {
       }))
       // Plugged into something that runs the app and has started to talk.
       ..add(Native.on('usbOpen').listen((_) => _incoming(NativeUsbChannel(false))));
-    await _applyVisible();
-    if (bluetooth ?? false) unawaited(_bluetoothOn());
+    if (!introducing.value) {
+      await _applyVisible();
+      if (bluetooth ?? false) unawaited(_bluetoothOn());
+    }
     try {
       addShared(await Native.call<List<Object?>>('takeShared') ?? const []);
     } catch (_) {}
     notifyListeners();
+  }
+
+  /// The person has seen what the app may use, and allowed it or not.
+  Future<void> finishIntroduction() async {
+    if (!introducing.value) return;
+    introducing.value = false;
+    await _save();
+    if (!network) return;
+    await _applyVisible();
+    // Allowing it is the choice to use it, unless it was switched off before.
+    final allowed = (await Native.permissions()).any((p) =>
+        const {'nearby', 'locationNearby', 'bluetooth'}.contains(p.id) && p.state == PermissionState.allowed);
+    if (allowed && bluetooth != false) {
+      unawaited(useBluetooth(true));
+    } else if (bluetooth ?? false) {
+      unawaited(_bluetoothOn());
+    }
   }
 
   static String _defaultName() {
@@ -235,6 +265,7 @@ class AppModel extends ChangeNotifier {
       'shade': looks.value.$1.name,
       'still': looks.value.$2,
       'bluetooth': ?bluetooth,
+      'introduced': !introducing.value,
       'folder': saveDir.path,
     }));
     if (Platform.isLinux || Platform.isMacOS) await Process.run('chmod', ['600', tmp.path]);

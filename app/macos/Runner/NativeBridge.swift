@@ -10,6 +10,7 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     DispatchQueue.main.async { self?.sink?(e) }
   }
   private var waiting: [[String: Any]] = []
+  private let permissions = Permissions()
   private var awake = 0
   private var activity: NSObjectProtocol?
 
@@ -40,6 +41,11 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     let a = c.arguments as? [String: Any] ?? [:]
     switch c.method {
     case "caps": r(["appleP2p": true])
+    case "permissions": r(permissions.list())
+    case "askPermission": permissions.ask(a["id"] as! String) { r($0) }
+    case "permissionSettings":
+      NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy")!)
+      r(nil)
     case "p2pStart":
       direct.start(id: a["id"] as! String, name: a["name"] as! String, os: a["os"] as! String,
                    port: a["port"] as! Int, visible: a["visible"] as! Bool)
