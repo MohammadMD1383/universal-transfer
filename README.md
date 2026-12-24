@@ -74,7 +74,7 @@ computer they get a debug key, unless `ANDROID_KEYSTORE` (path), `ANDROID_KEYSTO
 
 ## Release
 
-Every push is tested and built for all systems; the builds are attached to the run under
+Every pull request and every push to master is tested and built for all systems; the builds are attached to the run under
 [Actions](https://github.com/MohammadMD1383/universal-transfer/actions). To publish a version, raise
 both numbers of `version:` in `app/pubspec.yaml` (`1.0.1+2`), commit, then:
 
