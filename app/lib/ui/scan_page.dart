@@ -7,13 +7,16 @@ import '../model.dart';
 import 'fields.dart';
 import 'look.dart';
 import 'motion.dart';
+import 'pair.dart';
 import 'shell.dart';
 
 /// Reads everything the app can show: pairing codes, single codes, grids and
-/// moving codes, and says what it found.
+/// moving codes, and says what it found. Whoever shows a pairing code can also
+/// be touched or picked from a list instead.
 class ScanPage extends StatefulWidget {
-  const ScanPage(this.m, {super.key});
+  const ScanPage(this.m, {super.key, required this.sending});
   final AppModel m;
+  final bool sending;
   @override
   State<ScanPage> createState() => _ScanPageState();
 }
@@ -77,6 +80,14 @@ class _ScanPageState extends State<ScanPage> {
     goToActivity(widget.m);
   }
 
+  /// Connected without the camera.
+  void _paired() {
+    if (_done) return;
+    _done = true;
+    Navigator.pop(context);
+    goToActivity(widget.m);
+  }
+
   @override
   Widget build(BuildContext context) {
     final busy = _light.frames > 0;
@@ -92,16 +103,18 @@ class _ScanPageState extends State<ScanPage> {
       ]),
       body: Column(children: [
         Expanded(child: BarcodeScanner(controller: _scanner, onDetect: _onDetect)),
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(children: [
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .45),
+          child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: Column(children: [
             if (busy) ...[
               SmoothBar(_light.progress, color: Look.of(context).into),
               const SizedBox(height: 8),
               Text('${(_light.progress * 100).floor()}% of ${formatBytes(_light.length)}. Keep the whole code in view.'),
-            ] else
+            ] else ...[
               const Text('Point at the code on the other device.'),
-          ]),
+              PairThere(widget.m, sending: widget.sending, onPaired: _paired),
+            ],
+          ])),
         ),
       ]),
     );

@@ -7,10 +7,12 @@ import 'package:transfer_core/transfer_core.dart';
 import '../model.dart';
 import 'activity_page.dart';
 import 'motion.dart';
+import 'pair.dart';
 import 'qr.dart';
 
-/// One QR code for everyone: a device with the app connects directly, any
-/// other opens a page in its browser.
+/// Waits for the other device. One QR code for everyone: a device with the app
+/// connects directly, any other opens a page in its browser. A device with the
+/// app can also touch this one or pick it over Bluetooth.
 class CodePage extends StatefulWidget {
   const CodePage(this.m, {super.key, required this.sending});
   final AppModel m;
@@ -50,8 +52,10 @@ class _CodePageState extends State<CodePage> {
     });
     try {
       if (ownNetwork) {
+        m.holdWifi = true;
         _wifi = await m.startHotspot();
       } else if (_wifi != null) {
+        m.holdWifi = false;
         await m.stopWifi();
         _wifi = null;
       }
@@ -77,6 +81,7 @@ class _CodePageState extends State<CodePage> {
               .encode(wifiQr(_wifi!.$1, _wifi!.$2));
     } catch (e) {
       _error = AppModel.readable(e);
+      if (_wifi == null) m.holdWifi = false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -113,6 +118,7 @@ class _CodePageState extends State<CodePage> {
         if (m.activity.any((a) => a.active)) {
           Timer(const Duration(seconds: 3), check);
         } else {
+          m.holdWifi = false;
           m.stopWifi();
         }
       }
@@ -161,6 +167,7 @@ class _CodePageState extends State<CodePage> {
                 ),
               ),
             ),
+          Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: PairHere(m, sending: widget.sending))),
           if (_note != null) Padding(padding: const EdgeInsets.only(top: 12), child: SwapText(_note!, align: TextAlign.center)),
           for (final r in _back)
             Reveal(key: ObjectKey(r), child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: Card(

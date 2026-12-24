@@ -89,18 +89,24 @@ mixin _Touchable<T extends StatefulWidget> on State<T> {
     });
   }
 
+  /// The turn at NFC that this question took, if any.
+  int? turn;
+
   void waitForTouch() {
-    if (!m.caps.nfcCard || s.channel.label == 'NFC') return;
-    proveByTouch(s.proof, reader: false).then((same) {
+    if (!mounted || !m.caps.nfcCard || s.channel.label == 'NFC') return;
+    final wait = proveByTouch(s.proof, reader: false);
+    turn = nfcTurn;
+    wait.then((same) {
       if (mounted) touched(same);
     }, onError: (_) {
-      if (mounted) waitForTouch();
+      // At once would never rest while NFC is switched off.
+      Timer(const Duration(seconds: 1), waitForTouch);
     });
   }
 
   @override
   void dispose() {
-    if (m.caps.nfcCard || m.caps.nfcRead) cancelNfc();
+    if (turn != null) cancelNfc(turn: turn);
     super.dispose();
   }
 }
@@ -276,7 +282,10 @@ class _SameDialogState extends State<_SameDialog> with _Touchable {
     });
     await cancelNfc();
     try {
-      final same = await proveByTouch(s.proof, reader: true);
+      if (!mounted) return;
+      final touch = proveByTouch(s.proof, reader: true);
+      turn = nfcTurn;
+      final same = await touch;
       if (mounted) touched(same);
     } catch (e) {
       if (!mounted) return;
