@@ -41,6 +41,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory tmp;
   final open = <AppModel>[];
+  // Test files run at the same time and see each other's devices on the network,
+  // so every file has its own names.
   Future<(AppModel, Yes)> device(String name) async {
     final d = Directory('${tmp.path}/$name')..createSync();
     final settings = File('${d.path}/settings.json');
@@ -68,9 +70,9 @@ void main() {
   });
 
   test('one of everything arrives as it was sent', () async {
-    final (a, _) = await device('Anna');
-    final (b, _) = await device('Ben');
-    final ben = await locate(a, 'Ben');
+    final (a, _) = await device('Dora');
+    final (b, _) = await device('Emil');
+    final ben = await locate(a, 'Emil');
     final trip = Directory('${tmp.path}/سفر ۱۴۰۵/روز دوم')..createSync(recursive: true);
     Directory('${trip.parent.path}/empty').createSync();
     final files = <String, List<int>>{
@@ -112,59 +114,59 @@ void main() {
   });
 
   test('a file edited after it was picked goes out as it is now', () async {
-    final (a, _) = await device('Anna');
-    final (b, _) = await device('Ben');
+    final (a, _) = await device('Dora');
+    final (b, _) = await device('Emil');
     final f = File('${tmp.path}/notes.txt')..writeAsStringSync('first draft');
     await a.addPaths([f.path]);
     await Future<void>.delayed(const Duration(milliseconds: 20));
     f.writeAsStringSync('the final and longer version');
-    expect((await a.sendTo(await locate(a, 'Ben'))).status, 'Sent');
+    expect((await a.sendTo(await locate(a, 'Emil'))).status, 'Sent');
     expect(File('${b.saveDir.path}/notes.txt').readAsStringSync(), 'the final and longer version');
     expect(a.tray, isEmpty);
   });
 
   test('a file deleted after it was picked is named, and the rest is kept', () async {
-    final (a, _) = await device('Anna');
-    await device('Ben');
+    final (a, _) = await device('Dora');
+    await device('Emil');
     final f = File('${tmp.path}/gone.txt')..writeAsStringSync('x');
     await a.addPaths([f.path]);
     a.add([SendItem.text('stay')]);
     f.deleteSync();
-    final r = await a.sendTo(await locate(a, 'Ben'));
+    final r = await a.sendTo(await locate(a, 'Emil'));
     expect(r.state, TransferState.failed);
     expect(r.status, contains('gone.txt'));
     expect(a.tray.length, 2);
   });
 
   test('adding files: what is there is added, what is not is reported', () async {
-    final (a, _) = await device('Anna');
+    final (a, _) = await device('Dora');
     final f = File('${tmp.path}/here.txt')..writeAsStringSync('x');
     await expectLater(a.addPaths(['${tmp.path}/missing', f.path]), throwsA(isA<FileSystemException>()));
     expect(a.tray.single.name, 'here.txt');
   });
 
   test('another device at the address of the one that was tapped gets nothing', () async {
-    final (a, _) = await device('Anna');
-    final (b, _) = await device('Ben');
-    final (c, _) = await device('Cem');
-    final ben = await locate(a, 'Ben'), cem = await locate(a, 'Cem');
+    final (a, _) = await device('Dora');
+    final (b, _) = await device('Emil');
+    final (c, _) = await device('Finn');
+    final ben = await locate(a, 'Emil'), cem = await locate(a, 'Finn');
     a.add([SendItem.text('hello')]);
     await a.sendTo(cem); // now a trusted device
-    a.add([SendItem.text('for Ben')]);
-    final r = await a.sendTo(Device(ben.id, 'Old Ben', '', net: Peer('0' * 16, 'Old Ben', '', c.port, ['127.0.0.1'])));
-    // The list knows Ben's address, so take one that is not on the list at all.
+    a.add([SendItem.text('for Emil')]);
+    final r = await a.sendTo(Device(ben.id, 'Old Emil', '', net: Peer('0' * 16, 'Old Emil', '', c.port, ['127.0.0.1'])));
+    // The list knows Emil's address, so take one that is not on the list at all.
     final gone = await a.sendTo(Device('0' * 16, 'Gone', '', net: Peer('0' * 16, 'Gone', '', c.port, ['127.0.0.1'])));
     expect((r.status, gone.state), ('Sent', TransferState.failed));
-    expect(gone.status, contains('Cem answered instead of Gone'));
-    expect(b.activity.single.received.single.text, 'for Ben');
+    expect(gone.status, contains('Finn answered instead of Gone'));
+    expect(b.activity.single.received.single.text, 'for Emil');
     expect(c.activity.length, 1);
   });
 
   test('tapping a device twice sends once', () async {
-    final (a, _) = await device('Anna');
-    final (b, y) = await device('Ben');
+    final (a, _) = await device('Dora');
+    final (b, y) = await device('Emil');
     y.wait = const Duration(milliseconds: 300);
-    final ben = await locate(a, 'Ben');
+    final ben = await locate(a, 'Emil');
     a.add([SendItem.bytes(randomBytes(3 << 20), kind: ItemKind.file, name: 'x.bin')]);
     await Future.wait([a.sendTo(ben), a.sendTo(ben)]);
     await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -173,12 +175,12 @@ void main() {
   });
 
   test('three devices send to one at the same time, while it sends too', () async {
-    final (b, _) = await device('Ben');
-    final others = [for (final n in ['Anna', 'Cem', 'Dina']) (await device(n)).$1];
+    final (b, _) = await device('Emil');
+    final others = [for (final n in ['Dora', 'Finn', 'Gina']) (await device(n)).$1];
     final data = {for (final o in others) o.me.device.name: randomBytes(6 << 20)};
-    final ben = [for (final o in others) await locate(o, 'Ben')];
-    final anna = await locate(b, 'Anna');
-    b.add([SendItem.bytes(randomBytes(6 << 20), kind: ItemKind.file, name: 'from Ben.bin')]);
+    final ben = [for (final o in others) await locate(o, 'Emil')];
+    final anna = await locate(b, 'Dora');
+    b.add([SendItem.bytes(randomBytes(6 << 20), kind: ItemKind.file, name: 'from Emil.bin')]);
     final r = await Future.wait([
       for (final (i, o) in others.indexed)
         () {
@@ -194,15 +196,15 @@ void main() {
   });
 
   test('an app that is closed in the middle continues when it is opened again', () async {
-    final (a, _) = await device('Anna');
-    final (b, _) = await device('Ben');
+    final (a, _) = await device('Dora');
+    final (b, _) = await device('Emil');
     final data = Uint8List(400 << 20);
     for (var i = 0; i < data.length; i += 4096) {
       data[i] = i >> 12;
     }
     final f = File('${tmp.path}/big.bin')..writeAsBytesSync(data);
     await a.addPaths([f.path]);
-    final sending = a.sendTo(await locate(a, 'Ben'));
+    final sending = a.sendTo(await locate(a, 'Emil'));
     await until(() => (b.activity.firstOrNull?.progress?.done ?? 0) > 40 << 20, 'starting');
     b.activity.first.cancel; // not cancelled: the app simply goes away
     open.remove(b);
@@ -210,7 +212,7 @@ void main() {
     await b.dropConnections();
     final before = b.activity.first.progress!.done;
     expect(before, lessThan(data.length), reason: 'it was over too soon to test this');
-    final (c, _) = await device('Ben');
+    final (c, _) = await device('Emil');
     expect((await sending).status, 'Sent');
     await until(() => c.activity.any((a) => a.state == TransferState.done), 'finishing', 40);
     expect(XxHash64.of(File('${c.saveDir.path}/big.bin').readAsBytesSync()), XxHash64.of(data));
