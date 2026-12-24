@@ -6,6 +6,7 @@ import '../model.dart';
 import 'bluetooth_page.dart';
 import 'cable_page.dart';
 import 'code_page.dart';
+import 'light_page.dart';
 import 'look.dart';
 import 'motion.dart';
 import 'nfc_page.dart';
@@ -76,6 +77,12 @@ class ReceivePage extends StatelessWidget {
           title: 'Scan a code',
           note: 'Pairing codes, links, and files sent by light. Or pair by ${m.caps.nfcRead ? 'NFC or ' : ''}Bluetooth',
           onTap: () => open(ScanPage(m, sending: false)),
+        ),
+        WayTile(
+          icon: Icons.flare_rounded,
+          title: 'Face to face',
+          note: 'Light between two screens and their front cameras',
+          onTap: () => open(FaceToFacePage(m)),
         ),
         WayTile(
           icon: Icons.wifi_rounded,

@@ -51,6 +51,24 @@ void main() {
     print('two-way finished after $t frames for ${(40000 / 240).ceil()} blocks');
   });
 
+  test('two-way: a side with nothing to send receives, and both finish', () async {
+    final a = rnd(40000);
+    var t = 0;
+    final x = await DuplexLink.create(a, now: () => t * 80), y = await DuplexLink.create(Uint8List(0), now: () => t * 80);
+    expect(DuplexLink.isFrame(x.next()), true);
+    expect(DuplexLink.isFrame(OpticalSender(a).next()), false);
+    while (x.stage != DuplexStage.finished || y.stage != DuplexStage.finished) {
+      if (++t > 2000) fail('stuck');
+      final fx = x.next(), fy = y.next();
+      if (r.nextDouble() > .4) await y.onFrame(fx);
+      if (r.nextDouble() > .4) await x.onFrame(fy);
+    }
+    expect(DuplexLink.isFrame(x.next()), true);
+    expect(y.received, a);
+    expect(x.received, isEmpty);
+    expect((x.peerSends, y.peerSends), (false, true));
+  });
+
   // Squares across the picture, margins included, for a frame of [n] bytes.
   int across(int n, int codes) {
     const fits = {1: 17, 5: 106, 10: 271, 15: 520, 19: 792, 22: 1003, 25: 1273, 27: 1465, 30: 1732};
