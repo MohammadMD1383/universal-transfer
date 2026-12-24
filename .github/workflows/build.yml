@@ -155,13 +155,17 @@ jobs:
   # Mac and iPhone together: GitHub has few Macs, so ask for one, not two.
   # The iPhone part only checks that the app compiles. Installing it needs signing
   # with an Apple developer account, so there is nothing to publish.
+  # An Intel Mac, because GitHub runs out of the newer ones and then drops the job.
+  # The apps are built for both kinds of Mac either way.
   apple:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
       - *flutter
       - run: flutter build macos --release
         working-directory: app
+      - name: The Mac app runs on both kinds of Mac
+        run: lipo app/build/macos/Build/Products/Release/*.app/Contents/MacOS/* -verify_arch arm64 x86_64
       - run: mkdir dist && ditto -c -k --keepParent app/build/macos/Build/Products/Release/*.app dist/universal-transfer-mac.zip
       - uses: actions/upload-artifact@v7
         with: { name: mac, path: dist, if-no-files-found: error }
