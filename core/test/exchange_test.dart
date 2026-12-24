@@ -11,7 +11,7 @@ class Dev {
   final token = Ticket.newToken();
   final arrived = Completer<SecureSession>();
   String? hosted, joined;
-  bool canHost = false, canJoin = false, visible = false;
+  bool canHost = false, canJoin = false, visible = false, up = false;
   static Future<Dev> make(String n) async {
     final d = Dev()..me = await who(n);
     d.srv = await LanServer.bind((ch) async {
@@ -29,6 +29,7 @@ class Dev {
     token: token,
     waitForPeer: () => arrived.future,
     startHotspot: canHost ? () async => (hosted = 'net', 'pw') : null,
+    hosting: up,
     joinWifi: canJoin ? (s, p) async => joined = '$s/$p' : null,
   );
 }
@@ -66,6 +67,13 @@ void main() {
   test('other side creates it when the initiator cannot', () async {
     final (x, _, a, b) = await run((a, b) { b.canHost = true; b.canJoin = true; a.canJoin = true; });
     expect([b.hosted, a.joined], ['net', 'net/pw']);
+    expect(x.session.channel.host, isNotNull);
+  });
+  test('a network that is already up is used, whoever connected', () async {
+    final (x, _, a, b) = await run((a, b) {
+      a.canHost = b.canHost = a.canJoin = b.canJoin = b.up = true;
+    });
+    expect([a.hosted, b.hosted, a.joined], [null, 'net', 'net/pw']);
     expect(x.session.channel.host, isNotNull);
   });
   test('nothing faster: stays on the first link', () async {

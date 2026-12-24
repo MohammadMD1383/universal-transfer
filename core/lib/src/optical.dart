@@ -155,6 +155,17 @@ class DuplexLink {
       ? DuplexStage.finished
       : DuplexStage.exchanging;
 
+  /// Whether the other side has something to give. False until its first
+  /// frame with data: a side that only receives sends an empty, sealed box.
+  bool get peerSends => _dec.length > 16;
+
+  /// Whether [f] was shown by a device that is face to face, rather than by a
+  /// one-way [OpticalSender].
+  static bool isFrame(Uint8List f) {
+    final b = _check(f);
+    return b != null && (b[2] == _T.hello.index || b[2] == _T.duplex.index);
+  }
+
   int get _id => ByteData.sublistView(_keys.public).getUint32(0);
 
   Uint8List next() {

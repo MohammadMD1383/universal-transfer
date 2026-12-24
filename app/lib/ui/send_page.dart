@@ -121,6 +121,13 @@ class _SendPageState extends State<SendPage> {
             onTap: _to,
           ),
           Fold(
+            open: m.bluetoothRunning && m.devices.isEmpty && m.bluetoothNotices.isNotEmpty,
+            child: ListTile(
+              leading: const Icon(Icons.info_outline_rounded),
+              title: Text(m.bluetoothNotices.firstOrNull ?? ''),
+            ),
+          ),
+          Fold(
             open: !m.bluetoothRunning,
             child: Column(children: [
               const Divider(),
@@ -153,16 +160,16 @@ class _SendPageState extends State<SendPage> {
             onTap: () => _open(context, LightPage(m)),
           ),
         WayTile(
-          icon: Icons.qr_code_2_rounded,
+          icon: Icons.wifi_rounded,
           title: 'Show a code',
-          note: 'Any phone can scan it, with or without the app',
+          note: 'They scan it, with or without the app${_or(m.caps.nfcCard)}',
           onTap: ready ? () => _open(context, CodePage(m, sending: List.of(m.tray))) : null,
         ),
         WayTile(
           icon: Icons.qr_code_scanner_rounded,
           title: 'Scan their code',
-          note: 'The other device shows its code on Receive',
-          onTap: ready ? () => _open(context, ScanPage(m)) : null,
+          note: 'Theirs is under Receive, Show my code${_or(m.caps.nfcRead)}',
+          onTap: ready ? () => _open(context, ScanPage(m, sending: true)) : null,
         ),
         WayTile(
           icon: Icons.cable_rounded,
@@ -173,14 +180,14 @@ class _SendPageState extends State<SendPage> {
         WayTile(
           icon: Icons.bluetooth_rounded,
           title: 'Bluetooth',
-          note: 'No network needed. Moves to Wi-Fi by itself when it can',
+          note: 'Pairs by Bluetooth, then sends over Wi-Fi when it can',
           onTap: ready ? () => _open(context, BluetoothPage(m, sending: true)) : null,
         ),
         if (m.caps.nfcRead || m.caps.nfcCard)
           WayTile(
             icon: Icons.contactless_outlined,
             title: 'Tap phones together',
-            note: 'NFC connects, Wi-Fi carries the data',
+            note: 'Pairs by NFC, then sends over Wi-Fi',
             onTap: ready ? () => _open(context, NfcPage(m, sending: true)) : null,
           ),
         WayTile(
@@ -200,6 +207,8 @@ class _SendPageState extends State<SendPage> {
       ]),
     ]);
   }
+
+  static String _or(bool nfc) => nfc ? '. Or pair by NFC or Bluetooth' : '. Or pair by Bluetooth';
 
   Future<void> _byAddress(BuildContext context) async {
     final t = await askText(context, title: 'Enter address', label: 'For example 192.168.1.20', action: 'Send');

@@ -337,6 +337,7 @@ IconData osIcon(String os) => switch (os) {
   'ios' => Icons.phone_iphone_rounded,
   'macos' => Icons.laptop_mac_rounded,
   'windows' => Icons.laptop_windows_rounded,
+  '' => Icons.devices_rounded,
   _ => Icons.computer_rounded,
 };
 

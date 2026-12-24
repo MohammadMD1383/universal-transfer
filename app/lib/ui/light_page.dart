@@ -181,10 +181,42 @@ extension on Uint8List {
   String get asText => ReceivedItem(ItemKind.text, '', length, bytes: this).text;
 }
 
+/// Receives with both screens and front cameras, with nothing to send back.
+class FaceToFacePage extends StatefulWidget {
+  const FaceToFacePage(this.m, {super.key});
+  final AppModel m;
+  @override
+  State<FaceToFacePage> createState() => _FaceToFacePageState();
+}
+
+class _FaceToFacePageState extends State<FaceToFacePage> {
+  static final _nothing = Uint8List(0);
+
+  @override
+  void initState() {
+    super.initState();
+    screenOn(true);
+  }
+
+  @override
+  void dispose() {
+    screenOn(false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Receive face to face')),
+        body: ListView(padding: const EdgeInsets.fromLTRB(12, 0, 12, 32), children: [DuplexView(widget.m, _nothing)]),
+      );
+}
+
 /// Both screens show codes and both front cameras read them.
 class DuplexView extends StatefulWidget {
   const DuplexView(this.m, this.outgoing, {super.key});
   final AppModel m;
+
+  /// Empty on a device that only receives.
   final Uint8List outgoing;
   @override
   State<DuplexView> createState() => _DuplexViewState();
@@ -200,7 +232,7 @@ class _DuplexViewState extends State<DuplexView> {
     resolution: CameraResolution.fullHd,
   );
   DuplexLink? _link;
-  bool _saved = false;
+  bool _saved = false, _locked = false, _over = false;
   Timer? _linger;
 
   @override
@@ -215,6 +247,11 @@ class _DuplexViewState extends State<DuplexView> {
   void dispose() {
     _linger?.cancel();
     _camera.dispose();
+    // Closed before it was opened: what arrived is kept all the same.
+    final m = widget.m, data = _link?.received;
+    if (!_saved && data != null && data.isNotEmpty && !Bundle.needsPassphrase(data)) {
+      Bundle.unpack(data).then((items) => m.keep(items, _via)).ignore();
+    }
     super.dispose();
   }
 
@@ -226,18 +263,32 @@ class _DuplexViewState extends State<DuplexView> {
     }
     if (!mounted) return;
     setState(() {});
-    if (l.received != null && l.received!.isNotEmpty && !_saved) {
-      _saved = true;
+    if (l.stage == DuplexStage.finished && _linger == null) {
       HapticFeedback.mediumImpact();
-      await widget.m.keep(await Bundle.unpack(l.received!), 'Light, face to face');
+      // The other camera still has to read here that everything arrived.
+      // What arrived opens on top of the codes, so it waits for that.
+      _linger = Timer(const Duration(seconds: 3), () {
+        setState(() => _over = true);
+        if (l.received!.isNotEmpty) _keep(l.received!);
+      });
     }
+  }
+
+  static const _via = 'Light, face to face';
+
+  Future<void> _keep(Uint8List data) async {
+    final m = widget.m, locked = Bundle.needsPassphrase(data);
+    _saved = !locked;
+    final items = await openLight(context, data);
+    if (mounted) setState(() => _locked = locked && items == null);
+    if (items != null) await m.keep(items, _via);
   }
 
   @override
   Widget build(BuildContext context) {
     final l = _link;
     if (l == null) return const SizedBox(height: 240, child: Center(child: CircularProgressIndicator()));
-    final over = l.stage == DuplexStage.finished;
+    final sends = widget.outgoing.isNotEmpty;
     return Column(children: [
       SquareFit(
         // Six codes stand upright, like the screen.
@@ -261,19 +312,33 @@ class _DuplexViewState extends State<DuplexView> {
             constraints: const BoxConstraints(maxWidth: 320),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               SwapText(switch (l.stage) {
-                DuplexStage.searching => 'Hold the two screens facing each other, a hand apart.',
+                DuplexStage.searching => sends
+                    ? 'On the other device, open Receive, then Face to face. Hold the two screens facing each other, a hand apart.'
+                    : 'On the other device, open Send, then Light, and choose Face to face. Hold the two screens facing each other, a hand apart.',
                 DuplexStage.exchanging => 'Connected and encrypted. Keep both still.',
-                DuplexStage.finished => 'Finished in both directions.',
+                DuplexStage.finished when !_over => 'Almost done. Hold both still a moment longer.',
+                DuplexStage.finished => !l.peerSends
+                    ? (sends ? 'Everything was sent.' : 'Neither device had anything to send.')
+                    : sends ? 'Finished in both directions.' : 'Everything arrived.',
               }),
               if (l.stage != DuplexStage.searching) ...[
-                const SizedBox(height: 12),
-                Text('Sent ${((l.peerHasAll ? 1 : l.peerProgress) * 100).floor()}%'),
-                SmoothBar(l.peerHasAll ? 1 : l.peerProgress),
-                const SizedBox(height: 8),
-                Text('Received ${(l.progress * 100).floor()}%'),
-                SmoothBar(l.progress, color: Look.of(context).into),
+                if (sends) ...[
+                  const SizedBox(height: 12),
+                  Text('Sent ${((l.peerHasAll ? 1 : l.peerProgress) * 100).floor()}%'),
+                  SmoothBar(l.peerHasAll ? 1 : l.peerProgress),
+                ],
+                if (l.peerSends) ...[
+                  const SizedBox(height: 8),
+                  Text('Received ${(l.progress * 100).floor()}%'),
+                  SmoothBar(l.progress, color: Look.of(context).into),
+                ],
               ],
-              if (over)
+              if (_locked)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: FilledButton.tonal(onPressed: () => _keep(l.received!), child: const Text('Open with passphrase')),
+                ),
+              if (_over)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: FilledButton(

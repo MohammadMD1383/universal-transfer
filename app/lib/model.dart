@@ -30,7 +30,7 @@ class Device {
   final BleFound? ble;
 }
 
-/// What the cable and Bluetooth pages hold ready. The device at the other end
+/// What the cable, Bluetooth and code pages hold ready. The device at the other end
 /// can fetch it while the page is open, and at no other time.
 class Offering {
   Offering(this.items);
@@ -363,7 +363,7 @@ class AppModel extends ChangeNotifier {
     devices = [
       for (final p in net.values) Device(p.id, p.name, p.os, net: p, ble: _ble?.byId(p.id)),
       for (final f in ble.values)
-        if (!net.containsKey(f.id)) Device(f.id, f.name, f.os, ble: f),
+        if (!net.containsKey(f.id)) _overBluetooth(f),
     ];
     notifyListeners();
   }
@@ -400,20 +400,38 @@ class AppModel extends ChangeNotifier {
   // ---- Bluetooth ----
 
   Bluetooth? _ble;
-  bool get bluetoothRunning => _ble != null;
+  bool get bluetoothRunning => _ble?.powered ?? false;
 
   /// Reached over Bluetooth even where the network could be used too.
-  List<Device> get bluetoothDevices => [for (final f in _ble?.found ?? const <BleFound>[]) Device(f.id, f.name, f.os, ble: f)];
+  List<Device> get bluetoothDevices => [for (final f in _ble?.found ?? const <BleFound>[]) _overBluetooth(f)];
+
+  /// Its name is read over the air, which can take a while or fail. It can be
+  /// chosen all the same, and says its name once connected.
+  static Device _overBluetooth(BleFound f) => Device(f.id, f.name.isEmpty ? 'Nearby device' : f.name, f.os, ble: f);
+
+  /// What keeps devices from finding each other over Bluetooth right now.
+  List<String> get bluetoothNotices => _ble?.notices ?? const [];
+
+  Future<void> restartBluetooth() async {
+    await _bluetoothOff();
+    await useBluetooth(true);
+  }
 
   /// The person's choice, which is remembered.
   Future<void> useBluetooth(bool on) async {
     bluetooth = on;
     await _save();
-    on ? await _bluetoothOn() : await _bluetoothOff();
+    on ? await _bluetoothOn(ask: true) : await _bluetoothOff();
   }
 
-  Future<void> _bluetoothOn() async {
-    if (_ble != null) return;
+  /// Only a tap may [ask] to switch Bluetooth on, not the start of the app.
+  Future<void> _bluetoothOn({bool ask = false}) async {
+    if (_ble != null) {
+      // It may have been switched off in the system since.
+      if (!ask || !Platform.isAndroid) return;
+      final on = await Native.call<bool>('bluetoothOn', {'ask': true}).catchError((_) => false);
+      if (_ble != null || !(on ?? false)) return;
+    }
     bluetoothError = null;
     final b = _ble = Bluetooth(
       id: shortId,
@@ -421,11 +439,14 @@ class AppModel extends ChangeNotifier {
       visible: visible,
       onChannel: (ch) => _incoming(ch, fast: true),
       onChange: _merge,
-      known: (id) => _lanPeers.any((p) => p.id == id) || _nearApple.containsKey(id),
+      known: (id) {
+        final p = _nearApple[id] ?? _lanPeers.where((p) => p.id == id).firstOrNull;
+        return p == null ? null : DeviceInfo(p.name, p.os);
+      },
     );
     notifyListeners();
     try {
-      await b.start();
+      await b.start(ask: ask);
     } catch (e) {
       bluetoothError = readable(e);
       _ble = null;
@@ -556,6 +577,10 @@ class AppModel extends ChangeNotifier {
     }
   }
 
+  /// A page shows the temporary network's codes, so the end of one transfer
+  /// must not take the network away.
+  bool holdWifi = false;
+
   FastPath _fastPath() {
     final token = Ticket.newToken();
     final w = Completer<SecureSession>();
@@ -567,6 +592,7 @@ class AppModel extends ChangeNotifier {
       waitForPeer: () => w.future,
       startHotspot: canHostWifi ? startHotspot : null,
       joinWifi: canJoinWifi ? joinWifi : null,
+      hosting: hotspot != null,
     );
   }
 
@@ -624,7 +650,7 @@ class AppModel extends ChangeNotifier {
       return g.iSend || g.peerSends;
     } finally {
       _talking.remove(s);
-      if (fast) unawaited(stopWifi());
+      if (fast && !holdWifi) unawaited(stopWifi());
     }
   }
 
@@ -864,7 +890,7 @@ class AppModel extends ChangeNotifier {
           _fail(a, e);
           return a;
         }
-        a.set(TransferState.connecting, again ?? (met ? 'Connection lost. Trying again' : 'Not reached yet. Trying again'));
+        a.set(TransferState.connecting, again ?? (met ? 'Connection lost. Trying again' : '${e is BluetoothTrouble ? e : 'Not reached yet'}. Trying again'));
         await Future<void>.delayed(Duration(seconds: n < 5 ? 2 * n : 10));
       }
     }
@@ -902,7 +928,7 @@ class AppModel extends ChangeNotifier {
         }
       }, intent: intent);
 
-  /// Fetches what a device on its Bluetooth page holds ready.
+  /// Fetches what a device on its Bluetooth or code page holds ready.
   Future<Activity> fetchFrom(Device d) => _to(d, const [], intent: 'pull');
 
   /// After scanning a code or tapping: joins the temporary network if there is
@@ -971,10 +997,10 @@ class AppModel extends ChangeNotifier {
   /// [reader] decides which phone reads and which answers. [everything] keeps
   /// the whole transfer on NFC, for when there is no Wi-Fi at all. Nothing is
   /// listed before the first touch.
-  Future<void> overNfc({required bool reader, required bool everything, required List<SendItem> items, required void Function() onTouch}) async {
-    Future<ByteChannel> open([void Function()? touched]) =>
-        reader ? openNfcReader(onTouch: touched) : openNfcCard(onTouch: touched);
-    ByteChannel? first = await open(onTouch);
+  Future<void> overNfc({required bool reader, required bool everything, required List<SendItem> items, required void Function() onTouch, void Function()? onReady}) async {
+    Future<ByteChannel> open([void Function()? ready, void Function()? touched]) =>
+        reader ? openNfcReader(onReady: ready, onTouch: touched) : openNfcCard(onReady: ready, onTouch: touched);
+    ByteChannel? first = await open(onReady, onTouch);
     await _direct('Tapped phone', 'NFC', items, () async {
       final c = first;
       first = null;

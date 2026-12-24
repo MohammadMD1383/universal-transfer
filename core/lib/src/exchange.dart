@@ -16,6 +16,7 @@ class FastPath {
     required this.waitForPeer,
     this.startHotspot,
     this.joinWifi,
+    this.hosting = false,
   });
 
   final Future<List<String>> Function() addresses;
@@ -30,6 +31,9 @@ class FastPath {
   /// Null when this device cannot create a network.
   final Future<(String ssid, String pass)> Function()? startHotspot;
   final Future<void> Function(String ssid, String pass)? joinWifi;
+
+  /// Whether this device's temporary network is already up.
+  final bool hosting;
 }
 
 class Agreement {
@@ -71,6 +75,7 @@ Future<Agreement> agree(
       'token': fast.token,
       'host': fast.startHotspot != null,
       'join': fast.joinWifi != null,
+      'up': fast.hosting,
     },
   });
   final p = first ?? await s.readJson();
@@ -123,7 +128,11 @@ Future<Agreement> agree(
   // 2. Otherwise one of them creates a temporary network for the other.
   final iCan = fast.startHotspot != null && p['join'] == true;
   final peerCan = p['host'] == true && fast.joinWifi != null;
-  final iHost = iCan && (s.initiator || !peerCan);
+  // A network that is already up is used rather than a second one created.
+  // Versions that do not say so leave it to the one who connected.
+  final up = p['up'];
+  final iGoFirst = up is bool && up != fast.hosting ? fast.hosting : s.initiator;
+  final iHost = iCan && (iGoFirst || !peerCan);
   if (iHost) {
     onStatus?.call('Creating a temporary Wi-Fi network');
     try {
