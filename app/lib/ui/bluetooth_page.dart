@@ -24,7 +24,7 @@ class _BluetoothPageState extends State<BluetoothPage> {
   void initState() {
     super.initState();
     if (widget.sending) _offer = widget.m.offer(_items)..taken.then((_) => _leave());
-    if (!widget.m.bluetoothRunning) widget.m.useBluetooth(true);
+    widget.m.useBluetooth(true);
   }
 
   void _leave() {
@@ -58,7 +58,23 @@ class _BluetoothPageState extends State<BluetoothPage> {
                   alignment: AlignmentDirectional.centerStart,
                   child: FilledButton.tonal(onPressed: () => m.useBluetooth(true), child: const Text('Try again')),
                 ),
-              ] else
+              ] else ...[
+                for (final n in m.bluetoothNotices)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Icon(Icons.info_outline_rounded, size: 20, color: Theme.of(context).colorScheme.error),
+                      const SizedBox(width: 8),
+                      Expanded(child: Semantics(liveRegion: true, child: Text(n))),
+                    ]),
+                  ),
+                if (m.bluetoothNotices.isNotEmpty) ...[
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FilledButton.tonal(onPressed: m.restartBluetooth, child: const Text('Start Bluetooth again')),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.only(top: 16),
@@ -77,6 +93,7 @@ class _BluetoothPageState extends State<BluetoothPage> {
                     ),
                   ),
                 ),
+              ],
             ]);
           },
         ),

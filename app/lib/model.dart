@@ -337,7 +337,7 @@ class AppModel extends ChangeNotifier {
     devices = [
       for (final p in net.values) Device(p.id, p.name, p.os, net: p, ble: _ble?.byId(p.id)),
       for (final f in ble.values)
-        if (!net.containsKey(f.id)) Device(f.id, f.name, f.os, ble: f),
+        if (!net.containsKey(f.id)) _overBluetooth(f),
     ];
     notifyListeners();
   }
@@ -374,20 +374,38 @@ class AppModel extends ChangeNotifier {
   // ---- Bluetooth ----
 
   Bluetooth? _ble;
-  bool get bluetoothRunning => _ble != null;
+  bool get bluetoothRunning => _ble?.powered ?? false;
 
   /// Reached over Bluetooth even where the network could be used too.
-  List<Device> get bluetoothDevices => [for (final f in _ble?.found ?? const <BleFound>[]) Device(f.id, f.name, f.os, ble: f)];
+  List<Device> get bluetoothDevices => [for (final f in _ble?.found ?? const <BleFound>[]) _overBluetooth(f)];
+
+  /// Its name is read over the air, which can take a while or fail. It can be
+  /// chosen all the same, and says its name once connected.
+  static Device _overBluetooth(BleFound f) => Device(f.id, f.name.isEmpty ? 'Nearby device' : f.name, f.os, ble: f);
+
+  /// What keeps devices from finding each other over Bluetooth right now.
+  List<String> get bluetoothNotices => _ble?.notices ?? const [];
+
+  Future<void> restartBluetooth() async {
+    await _bluetoothOff();
+    await useBluetooth(true);
+  }
 
   /// The person's choice, which is remembered.
   Future<void> useBluetooth(bool on) async {
     bluetooth = on;
     await _save();
-    on ? await _bluetoothOn() : await _bluetoothOff();
+    on ? await _bluetoothOn(ask: true) : await _bluetoothOff();
   }
 
-  Future<void> _bluetoothOn() async {
-    if (_ble != null) return;
+  /// Only a tap may [ask] to switch Bluetooth on, not the start of the app.
+  Future<void> _bluetoothOn({bool ask = false}) async {
+    if (_ble != null) {
+      // It may have been switched off in the system since.
+      if (!ask || !Platform.isAndroid) return;
+      final on = await Native.call<bool>('bluetoothOn', {'ask': true}).catchError((_) => false);
+      if (_ble != null || !(on ?? false)) return;
+    }
     bluetoothError = null;
     final b = _ble = Bluetooth(
       id: shortId,
@@ -395,11 +413,14 @@ class AppModel extends ChangeNotifier {
       visible: visible,
       onChannel: (ch) => _incoming(ch, fast: true),
       onChange: _merge,
-      known: (id) => _lanPeers.any((p) => p.id == id) || _nearApple.containsKey(id),
+      known: (id) {
+        final p = _nearApple[id] ?? _lanPeers.where((p) => p.id == id).firstOrNull;
+        return p == null ? null : DeviceInfo(p.name, p.os);
+      },
     );
     notifyListeners();
     try {
-      await b.start();
+      await b.start(ask: ask);
     } catch (e) {
       bluetoothError = readable(e);
       _ble = null;
@@ -838,7 +859,7 @@ class AppModel extends ChangeNotifier {
           _fail(a, e);
           return a;
         }
-        a.set(TransferState.connecting, again ?? (met ? 'Connection lost. Trying again' : 'Not reached yet. Trying again'));
+        a.set(TransferState.connecting, again ?? (met ? 'Connection lost. Trying again' : '${e is BluetoothTrouble ? e : 'Not reached yet'}. Trying again'));
         await Future<void>.delayed(Duration(seconds: n < 5 ? 2 * n : 10));
       }
     }
