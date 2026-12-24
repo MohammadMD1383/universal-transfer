@@ -41,6 +41,10 @@ String pinPage(String device, [String? error]) => _shell(
   '<button>Open</button></form>',
 );
 
+bool isApk(String name) => name.toLowerCase().endsWith('.apk');
+
+const _install = '<div class="s">For Android. Open it after the download. The phone may first ask you to allow installing.</div>';
+
 /// The page. Text is not in it readably: the script opens it.
 String sharePage(String device, List<Map<String, Object>> items, bool uploads) {
   final files = items.where((i) => !i.containsKey('c')).toList();
@@ -51,7 +55,7 @@ String sharePage(String device, List<Map<String, Object>> items, bool uploads) {
   b.write('<div id="t"></div>');
   for (final f in files) {
     b.write('<div class="c r"><div class="n">${_esc.convert('${f['n']}')}'
-        '<div class="s">${f['s']}</div></div>'
+        '<div class="s">${f['s']}</div>${isApk('${f['n']}') ? _install : ''}</div>'
         '<a class="b" href="f/${f['i']}" download>Download</a></div>');
   }
   if (files.length > 1) b.write('<a class="b" href="all.zip" download>Download all as ZIP</a>');

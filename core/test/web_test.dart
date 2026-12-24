@@ -25,6 +25,26 @@ void main() {
     await w.stop();
   });
 
+  test('an Android app is served as one, with how to install it', () async {
+    final tmp = Directory.systemTemp.createTempSync('utapk');
+    final f = File(p.join(tmp.path, 'base.apk'))..writeAsBytesSync([1, 2, 3]);
+    final w = await WebShare.start([await SendItem.file(f, name: 'Universal Transfer.apk'), await SendItem.file(f, name: 'x.bin')],
+        deviceName: 'Me', port: 0);
+    final c = HttpClient();
+    Future<HttpClientResponse> get(String path) async => (await c.getUrl(Uri.parse('${w.base('127.0.0.1')}$path'))).close();
+    expect('allow installing'.allMatches(await utf8.decodeStream(await get(''))), hasLength(1));
+    final r = await get('f/0');
+    expect(r.headers.contentType?.mimeType, 'application/vnd.android.package-archive');
+    expect(r.headers.value('content-disposition'), contains('Universal Transfer.apk'));
+    expect(await r.expand((b) => b).toList(), [1, 2, 3]);
+    final other = await get('f/1');
+    expect(other.headers.contentType?.mimeType, 'application/octet-stream');
+    await other.drain<void>();
+    c.close();
+    await w.stop();
+    tmp.deleteSync(recursive: true);
+  });
+
   test('browser share: token, PIN, ranges, zip, upload', () async {
     final tmp = Directory.systemTemp.createTempSync('utw');
     final f = File(p.join(tmp.path, 'گزارش "1".bin'))..writeAsBytesSync(List.generate(100000, (i) => i % 251));

@@ -255,7 +255,8 @@ class WebShare {
     }
     r.headers
       ..set('Accept-Ranges', 'bytes')
-      ..set('Content-Type', 'application/octet-stream')
+      // With its own type, a phone offers to install the app once it is there.
+      ..set('Content-Type', isApk(it.name) ? 'application/vnd.android.package-archive' : 'application/octet-stream')
       ..set('Content-Disposition', _disposition(it.name))
       ..contentLength = to - from;
     if (q.method == 'HEAD') return r.close();

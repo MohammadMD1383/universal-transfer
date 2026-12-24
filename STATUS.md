@@ -31,7 +31,7 @@ need the same version.
 
 ## Needs real devices
 
-- Android: a second device joining the temporary network, NFC in both roles, Bluetooth, cable in both roles and with an iPhone, camera, microphone, choosing from the contacts app, location, installing an app in parts. Transfers with the screen off worked on the emulator, real phones save power harder.
+- Android: a second device joining the temporary network, NFC in both roles, Bluetooth, cable in both roles and with an iPhone, camera, microphone, choosing from the contacts app, location, installing an app in parts. "Share this app" from one phone to another, by code and as a file. Transfers with the screen off worked on the emulator, real phones save power harder.
 - iPhone and Mac: everything. Both compile on GitHub, but neither has been started yet.
 - Windows: everything. It compiles on GitHub, but has not been started yet.
 - Linux: hotspot, Bluetooth, cable and camera.

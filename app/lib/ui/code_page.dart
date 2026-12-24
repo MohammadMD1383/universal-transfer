@@ -14,11 +14,14 @@ import 'qr.dart';
 /// connects directly, any other opens a page in its browser. A device with the
 /// app can also touch this one or pick it over Bluetooth.
 class CodePage extends StatefulWidget {
-  const CodePage(this.m, {super.key, required this.sending});
+  const CodePage(this.m, {super.key, required this.sending, this.pair = true});
   final AppModel m;
 
   /// Null when this device wants to receive.
   final List<SendItem>? sending;
+
+  /// Offers NFC and Bluetooth too, which only a device with the app can use.
+  final bool pair;
   @override
   State<CodePage> createState() => _CodePageState();
 }
@@ -167,7 +170,7 @@ class _CodePageState extends State<CodePage> {
                 ),
               ),
             ),
-          Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: PairHere(m, sending: widget.sending))),
+          if (widget.pair) Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: PairHere(m, sending: widget.sending))),
           if (_note != null) Padding(padding: const EdgeInsets.only(top: 12), child: SwapText(_note!, align: TextAlign.center)),
           for (final r in _back)
             Reveal(key: ObjectKey(r), child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: Card(
