@@ -7,6 +7,7 @@ import 'package:bluetooth_low_energy/bluetooth_low_energy.dart';
 import 'package:transfer_core/transfer_core.dart';
 
 import 'bluez_host.dart';
+import 'platform.dart';
 
 /// Every device announces an address that starts like this and ends in its own
 /// identifier, so that one glance tells which device it is.
@@ -65,10 +66,11 @@ class Bluetooth {
       ]..sort((a, b) => b.rssi.compareTo(a.rssi));
   BleFound? byId(String id) => _found.values.where((f) => f.id == id).firstOrNull;
 
-  /// Throws when Bluetooth is off, missing or not allowed.
-  Future<void> start() async {
+  /// Throws when Bluetooth is off, missing or not allowed. With [ask], Android
+  /// first offers to switch it on. No app may do that there without a yes.
+  Future<void> start({bool ask = false}) async {
     final c = CentralManager();
-    await _ready(c);
+    await _ready(c, ask: ask);
     if (_stopped) return;
     _subs.add(c.discovered.listen(_onSeen));
     await c.startDiscovery();
@@ -101,10 +103,14 @@ class Bluetooth {
     await _stopHost?.call();
   }
 
-  static Future<void> _ready(BluetoothLowEnergyManager m) async {
-    if (Platform.isAndroid && !await m.authorize()) throw ChannelClosed('Allow access to nearby devices to use Bluetooth');
+  static Future<void> _ready(BluetoothLowEnergyManager m, {bool ask = false}) async {
+    if (Platform.isAndroid) {
+      if (!await m.authorize()) throw ChannelClosed('Allow access to nearby devices to use Bluetooth');
+      if (!(await Native.call<bool>('bluetoothOn', {'ask': ask}) ?? false)) throw ChannelClosed('Bluetooth is off');
+    }
     if (m.state == BluetoothLowEnergyState.unsupported) throw ChannelClosed('This device has no Bluetooth LE');
-    if (m.state == BluetoothLowEnergyState.unauthorized) throw ChannelClosed('Allow Bluetooth for this app in the system settings');
+    // On Android this can still be the answer from before the person said yes.
+    if (m.state == BluetoothLowEnergyState.unauthorized && !Platform.isAndroid) throw ChannelClosed('Allow Bluetooth for this app in the system settings');
     if (m.state != BluetoothLowEnergyState.poweredOn) {
       await m.stateChanged
           .firstWhere((e) => e.state == BluetoothLowEnergyState.poweredOn)
