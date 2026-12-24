@@ -7,6 +7,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:transfer_core/transfer_core.dart';
@@ -21,6 +22,10 @@ import 'scan_page.dart';
 import 'scenes.dart';
 import 'shell.dart';
 
+/// Tests set this, because they bring their own player.
+@visibleForTesting
+bool? canPlaySound;
+
 class SoundSendPage extends StatefulWidget {
   const SoundSendPage(this.m, {super.key});
   final AppModel m;
@@ -29,7 +34,10 @@ class SoundSendPage extends StatefulWidget {
 }
 
 class _SoundSendPageState extends State<SoundSendPage> {
-  late final _player = AudioPlayer();
+  /// The player of the sound that is running. Each Play gets its own, so one
+  /// that was stopped can neither go on beside the next nor disturb it.
+  AudioPlayer? _player;
+  static int _runs = 0;
   late final List<SendItem> _items = List.of(widget.m.tray);
   SoundProfile _p = SoundProfile.standard;
   bool _playing = false;
@@ -60,14 +68,13 @@ class _SoundSendPageState extends State<SoundSendPage> {
 
   @override
   void dispose() {
-    _playing = false;
     screenOn(false);
-    if (_canPlay) _player.dispose();
+    _end();
     super.dispose();
   }
 
   Future<void> _play() async {
-    if (!_canPlay) {
+    if (!(canPlaySound ?? _canPlay)) {
       return setState(() => _error = 'this Linux has no GStreamer base plugins. Install gstreamer1.0-plugins-base and gstreamer1.0-plugins-good.');
     }
     if (_needsPass) {
@@ -75,6 +82,11 @@ class _SoundSendPageState extends State<SoundSendPage> {
       if (p == null || p.isEmpty) return;
       _pass = p;
     }
+    if (!mounted || _playing) return;
+    final player = _player = AudioPlayer();
+    final run = _runs++;
+    final files = <File>{};
+    bool current() => mounted && identical(_player, player);
     setState(() {
       _playing = true;
       _error = null;
@@ -84,33 +96,60 @@ class _SoundSendPageState extends State<SoundSendPage> {
       await screenOn(true);
       final data = await Bundle.pack(_items, passphrase: _pass);
       final tx = SoundSender(data, _p);
+      if (!current()) return;
       setState(() => _each = tx.duration);
       final dir = await getTemporaryDirectory();
       // The whole message, then extra packets that fill whatever was missed.
       final step = min(tx.packets, 20);
-      for (var at = 0; _playing && mounted; at += step) {
+      for (var at = 0; current(); at += step) {
         final wav = await compute(_render, (tx, at, step));
-        final f = File('${dir.path}/ut-sound-${at ~/ step % 2}.wav');
+        final f = File('${dir.path}/ut-sound-$run-${at ~/ step % 2}.wav');
+        files.add(f);
         await f.writeAsBytes(wav);
-        if (!_playing || !mounted) break;
+        if (!current()) break;
         setState(() => _round = at ~/ tx.packets);
-        final done = _player.onPlayerComplete.first;
-        await _player.play(DeviceFileSource(f.path));
+        final done = player.onPlayerComplete.first..ignore();
+        await player.play(DeviceFileSource(f.path));
         await done.timeout(const Duration(minutes: 5));
       }
     } catch (e) {
-      if (mounted) setState(() => _error = AppModel.readable(e));
+      // Stopping cuts the player off in the middle, which is not a problem.
+      if (current()) {
+        setState(() => _error = switch (e) {
+              PlatformException() || AudioPlayerException() || TimeoutException() =>
+                "this device's player stopped working. Press Play to start again.",
+              _ => AppModel.readable(e),
+            });
+      }
     } finally {
-      if (mounted) setState(() => _playing = false);
+      if (current()) {
+        setState(() => _playing = false);
+        unawaited(screenOn(false));
+        await _end();
+      }
+      for (final f in files) {
+        try {
+          await f.delete();
+        } catch (_) {}
+      }
     }
+  }
+
+  /// Silences the running sound and lets go of its player.
+  Future<void> _end() async {
+    final p = _player;
+    _player = null;
+    try {
+      await p?.dispose();
+    } catch (_) {}
   }
 
   static Uint8List _render((SoundSender, int, int) a) => a.$1.wav(a.$2, a.$3);
 
   Future<void> _halt() async {
     setState(() => _playing = false);
-    await _player.stop();
-    await screenOn(false);
+    unawaited(screenOn(false));
+    await _end();
   }
 
   @override
