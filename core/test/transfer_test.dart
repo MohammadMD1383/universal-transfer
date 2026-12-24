@@ -64,6 +64,24 @@ void main() {
     await expectLater(r, throwsA(isA<HandshakeFailed>()));
   });
 
+  test('files of the same name that arrive together are all kept', () async {
+    final me = await who('B');
+    for (var round = 0; round < 5; round++) {
+      final to = Directory(p.join(dst.path, '$round'))..createSync();
+      await Future.wait([
+        for (var i = 0; i < 12; i++)
+          () async {
+            final (x, y) = await link(await who('A$i'), me);
+            final sending = sendItems(x, [SendItem.bytes(noise(20, i), kind: ItemKind.file, name: 'same.bin')]);
+            await receiveItems(y, await readOffer(y), to);
+            await sending;
+          }(),
+      ]);
+      final kept = {for (final f in to.listSync().whereType<File>()) hex(f.readAsBytesSync())};
+      expect(kept, {for (var i = 0; i < 12; i++) hex(noise(20, i))});
+    }
+  });
+
   test('mixed payload: text, secret, files, nested and empty folders', () async {
     final d = Directory(p.join(src.path, 'photos'))..createSync();
     Directory(p.join(d.path, 'empty')).createSync();

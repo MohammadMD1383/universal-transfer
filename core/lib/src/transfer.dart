@@ -528,8 +528,10 @@ Future<List<ReceivedItem>> receiveItems(
     final dirs = <String, Future<String>>{'': Future.value(folder.path)};
     Future<String> dir(List<String> parts) => dirs[parts.join('/')] ??= () async {
       final up = await dir(parts.sublist(0, parts.length - 1));
-      var at = p.join(up, parts.last);
-      if (parts.length == 1 || await FileSystemEntity.isFile(at)) at = await _free(up, parts.last);
+      final at = p.join(up, parts.last);
+      if (parts.length == 1 || await FileSystemEntity.isFile(at)) {
+        return _take(up, parts.last, (at) => Directory(at).create(recursive: true));
+      }
       await Directory(at).create(recursive: true);
       return at;
     }();
@@ -549,9 +551,8 @@ Future<List<ReceivedItem>> receiveItems(
         }
         continue;
       }
-      final target = await _free(await dir(rel.sublist(0, rel.length - 1)), rel.last);
       if (it.size == 0 && !await part(i).exists()) await part(i).create();
-      await part(i).rename(target);
+      final target = await _take(await dir(rel.sublist(0, rel.length - 1)), rel.last, (at) => part(i).rename(at));
       if (it.modifiedMs != null) {
         try {
           await File(target).setLastModified(
@@ -595,6 +596,20 @@ Future<List<ReceivedItem>> receiveItems(
     _busy.remove(tmp.path);
     mine.$2.complete();
   }
+}
+
+Future<void> _taking = Future.value();
+
+/// Finds a free name and has [fill] put something there. One at a time, or two
+/// transfers that end together would take the same name and one file be lost.
+Future<String> _take(String dir, String name, Future<Object?> Function(String path) fill) {
+  final mine = _taking.then((_) async {
+    final at = await _free(dir, name);
+    await fill(at);
+    return at;
+  });
+  _taking = mine.then((_) {}, onError: (_) {});
+  return mine;
 }
 
 Future<String> _free(String dir, String name) async {
