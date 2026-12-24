@@ -1,9 +1,10 @@
-# Every push and pull request: all tests, and builds for all five systems.
+# Every pull request and every push to master: all tests, and builds for all five
+# systems. Other branches only build through their pull request, not twice.
 # A tag like v1.2.3 does the same and then publishes the builds as a release.
 name: Build
 on:
   push:
-    branches: ["**"]
+    branches: [master]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
