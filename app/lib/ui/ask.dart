@@ -73,6 +73,36 @@ mixin _Touchable<T extends StatefulWidget> on State<T> {
   SecureSession get s;
   void touched(bool same);
 
+  /// While this phone reads the other one, and why that did not work.
+  bool tapping = false;
+  String? note;
+
+  /// Whether this phone can read the other one. An iPhone cannot be read, so
+  /// there the iPhone is the one that reads.
+  bool get canTap => m.caps.nfcRead && s.peer.os != 'ios' && s.channel.label != 'NFC';
+
+  Future<void> tap() async {
+    setState(() {
+      tapping = true;
+      note = null;
+    });
+    await cancelNfc();
+    try {
+      if (!mounted) return;
+      final touch = proveByTouch(s.proof, reader: true);
+      turn = nfcTurn;
+      final same = await touch;
+      if (mounted) touched(same);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        tapping = false;
+        note = AppModel.readable(e);
+      });
+      waitForTouch();
+    }
+  }
+
   /// Answers this question and no other, whatever is on top of it.
   void answer(bool yes) {
     final r = ModalRoute.of(context);
@@ -124,6 +154,9 @@ class _AcceptDialog extends StatefulWidget {
 class _AcceptDialogState extends State<_AcceptDialog> with _Touchable {
   Offer? o;
   bool agreed = false, proven = false;
+
+  /// An iPhone cannot wait to be read as other phones do, so here it reads.
+  bool get _reads => canTap && !m.caps.nfcCard && s.peer.os == 'android';
   late bool _qr = widget.m.confirm == Confirm.qr;
   late final Future<BarcodeSymbol> _code = frameWriter.encode(s.proofText);
 
@@ -149,7 +182,10 @@ class _AcceptDialogState extends State<_AcceptDialog> with _Touchable {
   void touched(bool same) {
     if (!same) return answer(false);
     HapticFeedback.mediumImpact();
-    setState(() => proven = true);
+    setState(() {
+      tapping = false;
+      proven = true;
+    });
   }
 
   @override
@@ -192,8 +228,15 @@ class _AcceptDialogState extends State<_AcceptDialog> with _Touchable {
             const SizedBox(height: 8),
             Text(agreed
                 ? 'Now confirm on $name.'
-                : 'Accept only if $name shows the same code, or says that it matches after ${m.caps.nfcCard ? 'scanning or a touch' : 'scanning'}.',
+                : 'Accept only if $name shows the same code, or says that it matches after ${m.caps.nfcCard || _reads ? 'scanning or a touch' : 'scanning'}.',
                 textAlign: TextAlign.center),
+            if (_reads)
+              Center(
+                child: tapping
+                    ? const Text('Hold the phones back to back.')
+                    : TextButton.icon(onPressed: tap, icon: const Icon(Icons.contactless_outlined), label: const Text('Check by touch')),
+              ),
+            if (note != null) Text(note!, textAlign: TextAlign.center, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ],
         ],
       ])),
@@ -236,9 +279,6 @@ class _SameDialog extends StatefulWidget {
 }
 
 class _SameDialogState extends State<_SameDialog> with _Touchable {
-  bool _tapping = false;
-  String? _note;
-
   @override
   AppModel get m => widget.m;
   @override
@@ -250,8 +290,8 @@ class _SameDialogState extends State<_SameDialog> with _Touchable {
     switch (m.confirm) {
       case Confirm.qr:
         WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
-      case Confirm.tap when m.caps.nfcRead:
-        _tap();
+      case Confirm.tap when canTap:
+        tap();
       default:
         waitForTouch();
     }
@@ -264,8 +304,8 @@ class _SameDialogState extends State<_SameDialog> with _Touchable {
   }
 
   void _wrong() => setState(() {
-        _tapping = false;
-        _note = 'That is not ${s.peer.name}, or someone is in between. Do not send.';
+        tapping = false;
+        note = 'That is not ${s.peer.name}, or someone is in between. Do not send.';
       });
 
   Future<void> _scan() async {
@@ -275,28 +315,6 @@ class _SameDialogState extends State<_SameDialog> with _Touchable {
     same ? answer(true) : _wrong();
   }
 
-  Future<void> _tap() async {
-    setState(() {
-      _tapping = true;
-      _note = null;
-    });
-    await cancelNfc();
-    try {
-      if (!mounted) return;
-      final touch = proveByTouch(s.proof, reader: true);
-      turn = nfcTurn;
-      final same = await touch;
-      if (mounted) touched(same);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _tapping = false;
-        _note = AppModel.readable(e);
-      });
-      waitForTouch();
-    }
-  }
-
   @override
   Widget build(BuildContext context) => AlertDialog(
         scrollable: true,
@@ -304,13 +322,17 @@ class _SameDialogState extends State<_SameDialog> with _Touchable {
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           CodeText(s.code),
           const SizedBox(height: 8),
-          Text(_tapping ? 'Hold the phones back to back.' : 'Or let this device check it for you:'),
+          Text(tapping
+              ? 'Hold the phones back to back.'
+              : m.caps.nfcCard && s.peer.os == 'ios'
+              ? 'Or tap "Check by touch" on the iPhone, or let this device check it for you:'
+              : 'Or let this device check it for you:'),
           Wrap(spacing: 8, children: [
             TextButton.icon(onPressed: _scan, icon: const Icon(Icons.qr_code_scanner_rounded), label: const Text('Scan its QR code')),
-            if (m.caps.nfcRead && !_tapping)
-              TextButton.icon(onPressed: _tap, icon: const Icon(Icons.contactless_outlined), label: const Text('Touch it')),
+            if (canTap && !tapping)
+              TextButton.icon(onPressed: tap, icon: const Icon(Icons.contactless_outlined), label: const Text('Touch it')),
           ]),
-          if (_note != null) Reveal(key: ValueKey(_note), child: Text(_note!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+          if (note != null) Reveal(key: ValueKey(note), child: Text(note!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
           const SizedBox(height: 8),
           const Text('You only need to check this once per device.'),
         ]),
