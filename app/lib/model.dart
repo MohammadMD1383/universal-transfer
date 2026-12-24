@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bluetooth_low_energy/bluetooth_low_energy.dart' show CentralManager, PeripheralManager;
 import 'package:bonsoir/bonsoir.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
@@ -60,6 +61,13 @@ class AppModel extends ChangeNotifier {
 
   /// Off in widget tests.
   final bool network;
+
+  /// Stand-ins for the hardware, set by tests: Bluetooth's two halves, and what
+  /// is at the other end of the cable.
+  @visibleForTesting
+  (CentralManager, PeripheralManager)? testBluetooth;
+  @visibleForTesting
+  Future<ByteChannel?> Function()? testCable;
 
   /// Files the app was started with.
   final List<String> opened;
@@ -448,6 +456,9 @@ class AppModel extends ChangeNotifier {
         final p = _nearApple[id] ?? _lanPeers.where((p) => p.id == id).firstOrNull;
         return p == null ? null : DeviceInfo(p.name, p.os);
       },
+      central: testBluetooth?.$1,
+      peripheral: testBluetooth == null ? null : () => testBluetooth!.$2,
+      system: testBluetooth == null ? null : 'android',
     );
     notifyListeners();
     try {
@@ -561,6 +572,10 @@ class AppModel extends ChangeNotifier {
 
   // ---- incoming connections ----
 
+  /// As if another device had connected over [ch], such as a cable.
+  @visibleForTesting
+  Future<void> connected(ByteChannel ch) => _incoming(ch);
+
   Future<void> _incoming(ByteChannel ch, {bool fast = false}) async {
     try {
       _Live? live;
@@ -611,8 +626,9 @@ class AppModel extends ChangeNotifier {
   }
 
   /// One conversation from start to end, in whichever directions there is
-  /// something to move. Says whether there was. Throws when it breaks.
-  Future<bool> _talk(SecureSession s, List<SendItem> items, Activity a, {String via = '', bool fast = false}) async {
+  /// something to move. Says whether there was. Throws when it breaks. With
+  /// [keepWifi] the temporary network stays up for another try.
+  Future<bool> _talk(SecureSession s, List<SendItem> items, Activity a, {String via = '', bool fast = false, bool keepWifi = false}) async {
     Offering? from;
     _talking.add(s);
     try {
@@ -655,7 +671,7 @@ class AppModel extends ChangeNotifier {
       return g.iSend || g.peerSends;
     } finally {
       _talking.remove(s);
-      if (fast && !holdWifi) unawaited(stopWifi());
+      if (fast && !holdWifi && !keepWifi) unawaited(stopWifi());
     }
   }
 
@@ -971,6 +987,16 @@ class AppModel extends ChangeNotifier {
   /// Links where both ends are equal and either can break at any time.
   Future<void> _direct(String name, String via, List<SendItem> items, Future<ByteChannel> Function() open,
       {required bool initiator, required bool fast, required int tries, required String again, String intent = ''}) async {
+    try {
+      await _tryDirect(name, via, items, open, initiator: initiator, fast: fast, tries: tries, again: again, intent: intent);
+    } finally {
+      // Kept until here, so that a second touch need not wait for it again.
+      if (fast && !holdWifi) await stopWifi();
+    }
+  }
+
+  Future<void> _tryDirect(String name, String via, List<SendItem> items, Future<ByteChannel> Function() open,
+      {required bool initiator, required bool fast, required int tries, required String again, required String intent}) async {
     final a = Activity(name, sending: items.isNotEmpty, via: via, outgoing: items);
     if (items.isNotEmpty) {
       a.again = () => _direct(name, via, items, open, initiator: initiator, fast: fast, tries: tries, again: again, intent: intent);
@@ -987,7 +1013,7 @@ class AppModel extends ChangeNotifier {
         final ch = await Future.any([open(), stop.future]);
         if (!stop.isCompleted) stop.complete(ch);
         s = initiator ? await SecureSession.connect(ch, me) : await SecureSession.accept(ch, me);
-        final any = await _talk(s, items, a, fast: fast, via: intent);
+        final any = await _talk(s, items, a, fast: fast, via: intent, keepWifi: true);
         if (a.active) a.set(TransferState.stopped, any ? 'Declined' : 'Connected, but neither device had anything to send');
         return;
       } catch (e) {
@@ -1025,6 +1051,7 @@ class AppModel extends ChangeNotifier {
   /// The device at the other end of a USB cable, whichever of the three ways
   /// it takes to reach it. Null while nothing is connected.
   Future<ByteChannel?> _cable() async {
+    if (testCable case final f?) return f();
     if (Platform.isIOS) return null; // An iPhone is always the one being asked.
     if (Platform.isAndroid) {
       if (_iphone case final h?) {

@@ -70,7 +70,7 @@ class _NfcPageState extends State<NfcPage> {
         body: PageBody(title: 'Hold the phones back to back', children: [
           Text(_all
               ? 'Keep them together until it finishes. If they come apart, hold them together again and it continues. ${widget.sending ? 'About ${(widget.m.trayBytes / 12000).ceil()} s.' : ''}'
-              : 'One short tap connects them. Wi-Fi then carries the data, and a temporary network is created if they share none.'),
+              : 'Touching connects them, and Wi-Fi then carries the data. If they share no Wi-Fi, keep them together a few seconds longer, until one of them asks to join a temporary network.${Platform.isIOS && !widget.sending ? ' On the Android phone, turn off "This phone starts the tap".' : ''}'),
           const SizedBox(height: 24),
           Moving(height: 170, still: 1.5, paint: (c, s, t, l) => touchScene(c, s, t, l, fill: Theme.of(context).colorScheme.surface)),
           const SizedBox(height: 24),
@@ -95,7 +95,7 @@ class _NfcPageState extends State<NfcPage> {
             if (Platform.isAndroid && widget.m.caps.nfcCard && widget.m.caps.nfcRead)
               SwitchListTile(
                 title: const Text('This phone starts the tap'),
-                subtitle: const Text('Exactly one of the two phones should have this on. An iPhone always starts.'),
+                subtitle: const Text('Exactly one of the two phones should have this on. Turn it off if the other one is an iPhone, which always starts.'),
                 value: _reads,
                 onChanged: (v) {
                   setState(() => _reads = v);
