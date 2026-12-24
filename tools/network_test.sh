@@ -23,7 +23,7 @@ stop() { kill -9 $rx 2>/dev/null; wait $rx 2>/dev/null; }
 send() { mkdir -p "$w/ha"; HOME=$w/ha timeout "$1" ip netns exec $A "$bin" send 10.9.0.2 "${@:2}" >"$w/tx.log" 2>&1; }
 ms() { date +%s%3N; }
 
-head -c 600M /dev/urandom >"$w/big.bin"; head -c 30M /dev/urandom >"$w/mid.bin"
+head -c 600M /dev/urandom >"$w/big.bin"; head -c 120M /dev/urandom >"$w/mid.bin"
 
 receiver "$w/plain"; t=$(ms); send 60 "$w/big.bin"; t=$(( $(ms) - t ))
 cmp -s "$w/big.bin" "$w/plain/big.bin" && say PASS "600 MB identical ($(grep -o '[0-9.]* [KMG]B/s' "$w/rx.log" | tail -1))" || say FAIL "600 MB"
@@ -48,7 +48,7 @@ stop
 for n in $A $B; do ip netns exec $n iptables -A INPUT -p tcp -m statistic --mode random --probability 0.03 -j DROP; done
 receiver "$w/lossy"; t=$(ms); send 90 "$w/mid.bin" "hello"; t=$(( $(ms) - t ))
 lost=$(ip netns exec $B iptables -nvxL INPUT | awk '/statistic/ {print $1}')
-cmp -s "$w/mid.bin" "$w/lossy/mid.bin" && [ "$lost" -gt 10 ] && say PASS "3% of packets lost each way ($lost at the receiver): 30 MB identical in $(( t / 1000 )) s" || say FAIL "lossy, $lost lost: $(tail -c 200 "$w/tx.log")"
+cmp -s "$w/mid.bin" "$w/lossy/mid.bin" && [ "$lost" -gt 10 ] && say PASS "3% of packets lost each way ($lost at the receiver): 120 MB identical in $(( t / 1000 )) s" || say FAIL "lossy, $lost lost, $(cmp -s "$w/mid.bin" "$w/lossy/mid.bin" && echo identical || echo different): $(tail -c 200 "$w/tx.log")"
 stop
 for n in $A $B; do ip netns exec $n iptables -F; done
 
