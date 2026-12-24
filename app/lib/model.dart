@@ -74,6 +74,9 @@ class AppModel extends ChangeNotifier {
   Confirm confirm = Confirm.code;
   bool autoAccept = false, visible = true, keepHistory = true;
 
+  /// How loud sending by sound is, from [kMinSoundVolume] to 1.
+  double soundVolume = 1;
+
   /// How the app looks, and whether it keeps still.
   final ValueNotifier<(Shade, bool)> looks = ValueNotifier((Shade.system, false));
 
@@ -121,6 +124,7 @@ class AppModel extends ChangeNotifier {
     autoAccept = j['autoAccept'] as bool? ?? false;
     visible = j['visible'] as bool? ?? true;
     keepHistory = j['history'] as bool? ?? true;
+    soundVolume = (j['soundVolume'] as num? ?? 1).toDouble().clamp(kMinSoundVolume, 1);
     looks.value = (Shade.values.asNameMap()[j['shade']] ?? Shade.system, j['still'] as bool? ?? false);
     // Windows and Linux ask nothing before Bluetooth is used.
     bluetooth = j['bluetooth'] as bool? ?? (Platform.isWindows || Platform.isLinux ? true : null);
@@ -188,7 +192,27 @@ class AppModel extends ChangeNotifier {
 
   final Map<String, String> trustedNames = {};
 
-  Future<void> _save() async {
+  Future<void>? _saving;
+
+  /// One at a time, because all of them write the same file.
+  Future<void> _save() {
+    final before = _saving;
+    late final Future<void> mine;
+    Future<void> run() async {
+      try {
+        await before;
+      } catch (_) {}
+      try {
+        await _write();
+      } finally {
+        if (identical(_saving, mine)) _saving = null;
+      }
+    }
+
+    return _saving = mine = run();
+  }
+
+  Future<void> _write() async {
     final tmp = File('${_settings.path}.new');
     await tmp.writeAsString(jsonEncode({
       'key': hex(me.keys.private),
@@ -199,6 +223,7 @@ class AppModel extends ChangeNotifier {
       'autoAccept': autoAccept,
       'visible': visible,
       'history': keepHistory,
+      'soundVolume': soundVolume,
       'shade': looks.value.$1.name,
       'still': looks.value.$2,
       'bluetooth': ?bluetooth,
@@ -208,7 +233,8 @@ class AppModel extends ChangeNotifier {
     await tmp.rename(_settings.path);
   }
 
-  Future<void> update({String? name, Confirm? confirm, bool? auto, bool? show, bool? history, Directory? folder, Shade? shade, bool? still}) async {
+  Future<void> update({String? name, Confirm? confirm, bool? auto, bool? show, bool? history, Directory? folder, Shade? shade, bool? still, double? soundVolume}) async {
+    this.soundVolume = soundVolume ?? this.soundVolume;
     looks.value = (shade ?? looks.value.$1, still ?? looks.value.$2);
     if (name != null && name.trim().isNotEmpty) me.device = DeviceInfo(name.trim(), me.device.os);
     this.confirm = confirm ?? this.confirm;

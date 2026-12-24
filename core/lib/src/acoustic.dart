@@ -40,6 +40,16 @@ const int _gap = 1024;
 const int _head = 7; // session 2, length 3, sequence 2
 const int soundMaxBytes = 64 * 1024;
 
+/// The lowest volume offered. Below it, ordinary room noise drowns the tones.
+const double kMinSoundVolume = .2;
+
+/// How far to turn the samples down for a [volume] from 0 to 1. Squared,
+/// because half the amplitude hardly sounds quieter.
+double soundGain(double volume) {
+  final v = volume.clamp(kMinSoundVolume, 1.0);
+  return v * v;
+}
+
 Float64List _chirp(SoundProfile p) {
   final c = Float64List(_chirpLen);
   for (var i = 0; i < _chirpLen; i++) {
