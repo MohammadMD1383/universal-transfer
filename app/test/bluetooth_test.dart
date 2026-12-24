@@ -101,7 +101,8 @@ class FakeHost with Power implements PeripheralManager {
   final writes = StreamController<GATTCharacteristicWriteRequestedEventArgs>.broadcast();
 
   @override
-  Future<bool> authorize() async => true;
+  // The real one never answers when it is asked right after it was made.
+  Future<bool> authorize() => Completer<bool>().future;
   @override
   Stream<CentralConnectionStateChangedEventArgs> get connectionStateChanged => links.stream;
   @override
