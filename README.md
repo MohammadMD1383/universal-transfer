@@ -41,7 +41,7 @@ animations (`calm(context)`), and `Pace` slows them down while a transfer needs 
    To run: `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good` for sound, `libusb-1.0-0` for the cable, `network-manager` for hotspots, `bluez` for Bluetooth, `pulseaudio-utils` for sound,
    `xdg-desktop-portal` with a desktop backend for choosing files.
    `install.sh` in the built folder adds the app to the menu and to "Open with".
-3. For Android: JDK 17 or later, Android SDK 36, build-tools 36.0.0, NDK 28.2.13676358, CMake 3.22.1.
+3. For Android: JDK 21 or later, Android SDK 36, build-tools 36.0.0, NDK 28.2.13676358, CMake 3.22.1.
 4. For Windows: Visual Studio with C++ and `libusb-1.0.dll` beside the program for the cable.
 5. For iPhone and Mac: a Mac with Xcode.
 

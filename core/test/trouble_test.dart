@@ -194,9 +194,11 @@ void main() {
       }, port: 0);
       final bad = await Silence.before(srv.port)
         ..silentAfter = 1 << 20;
+      // Before connecting: this blocks for many seconds, which would count as silence.
+      final data = randomBytes(30 << 20);
       final s = await SecureSession.connect(_NoHost(await connectLan('127.0.0.1', bad.port)), await who('A'));
       final c = CancelToken();
-      final sending = sendItems(s, [SendItem.bytes(randomBytes(30 << 20), kind: ItemKind.file, name: 'x')], cancel: c);
+      final sending = sendItems(s, [SendItem.bytes(data, kind: ItemKind.file, name: 'x')], cancel: c);
       final stopped = expectLater(sending.timeout(const Duration(seconds: 12)), throwsA(isA<TransferStopped>()));
       await Future<void>.delayed(const Duration(seconds: 1));
       c.cancel();
