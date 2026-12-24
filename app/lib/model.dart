@@ -374,7 +374,7 @@ class AppModel extends ChangeNotifier {
   // ---- Bluetooth ----
 
   Bluetooth? _ble;
-  bool get bluetoothRunning => _ble != null;
+  bool get bluetoothRunning => _ble?.powered ?? false;
 
   /// Reached over Bluetooth even where the network could be used too.
   List<Device> get bluetoothDevices => [for (final f in _ble?.found ?? const <BleFound>[]) _overBluetooth(f)];
@@ -395,11 +395,17 @@ class AppModel extends ChangeNotifier {
   Future<void> useBluetooth(bool on) async {
     bluetooth = on;
     await _save();
-    on ? await _bluetoothOn() : await _bluetoothOff();
+    on ? await _bluetoothOn(ask: true) : await _bluetoothOff();
   }
 
-  Future<void> _bluetoothOn() async {
-    if (_ble != null) return;
+  /// Only a tap may [ask] to switch Bluetooth on, not the start of the app.
+  Future<void> _bluetoothOn({bool ask = false}) async {
+    if (_ble != null) {
+      // It may have been switched off in the system since.
+      if (!ask || !Platform.isAndroid) return;
+      final on = await Native.call<bool>('bluetoothOn', {'ask': true}).catchError((_) => false);
+      if (_ble != null || !(on ?? false)) return;
+    }
     bluetoothError = null;
     final b = _ble = Bluetooth(
       id: shortId,
@@ -414,7 +420,7 @@ class AppModel extends ChangeNotifier {
     );
     notifyListeners();
     try {
-      await b.start();
+      await b.start(ask: ask);
     } catch (e) {
       bluetoothError = readable(e);
       _ble = null;

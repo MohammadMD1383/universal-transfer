@@ -2,6 +2,8 @@ package app.universaltransfer.universal_transfer
 
 import android.Manifest
 import android.app.DownloadManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -117,6 +119,7 @@ class MainActivity : FlutterActivity() {
             "joinWifi" -> wifi.join(c.argument("ssid")!!, c.argument("pass")!!, r)
             "saveWifi" -> wifi.save(c.argument("ssid")!!, c.argument("pass")!!, r)
             "stopWifi" -> r.ok(wifi.stop())
+            "bluetoothOn" -> bluetoothOn(c.argument("ask")!!, r)
             "nfcCard" -> r.ok(nfc.card(c.argument("on")!!))
             "nfcReply" -> r.ok(CardService.reply(c.argument("data")!!))
             "nfcReader" -> r.ok(nfc.reader(c.argument("on")!!))
@@ -206,6 +209,15 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         val f = results.remove(code) ?: return super.onActivityResult(code, result, data)
         f(result, data)
+    }
+
+    /** Whether Bluetooth is on, after offering to switch it on when [ask]. */
+    private fun bluetoothOn(ask: Boolean, r: Reply) {
+        val a = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager?)?.adapter
+            ?: throw Shown("This phone has no Bluetooth")
+        if (a.isEnabled || !ask) return r.ok(a.isEnabled)
+        // Since Android 13 no app can switch it on without this question.
+        forResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) { result, _ -> r.ok(result == RESULT_OK) }
     }
 
     private fun pickFolder(r: Reply) = forResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)) { _, data ->

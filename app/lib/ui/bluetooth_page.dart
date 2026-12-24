@@ -24,7 +24,7 @@ class _BluetoothPageState extends State<BluetoothPage> {
   void initState() {
     super.initState();
     if (widget.sending) _offer = widget.m.offer(_items)..taken.then((_) => _leave());
-    if (!widget.m.bluetoothRunning) widget.m.useBluetooth(true);
+    widget.m.useBluetooth(true);
   }
 
   void _leave() {

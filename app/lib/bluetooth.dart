@@ -8,6 +8,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:transfer_core/transfer_core.dart';
 
 import 'bluez_host.dart';
+import 'platform.dart';
 
 /// Every device announces an address that starts like this and ends in its own
 /// identifier, so that one glance tells which device it is.
@@ -148,10 +149,11 @@ class Bluetooth {
     ];
   }
 
-  /// Throws when Bluetooth is off, missing or not allowed.
-  Future<void> start() async {
+  /// Throws when Bluetooth is off, missing or not allowed. With [ask], Android
+  /// first offers to switch it on. No app may do that there without a yes.
+  Future<void> start({bool ask = false}) async {
     final c = _central;
-    await _ready(c);
+    await _ready(c, ask: ask);
     if (_stopped) return;
     _subs
       ..add(c.discovered.listen(_onSeen))
@@ -162,6 +164,8 @@ class Bluetooth {
     unawaited(_beFound());
   }
 
+  /// False while Bluetooth is off. The search waits for it.
+  bool get powered => _on;
   bool get canBeFound => _stopHost != null;
 
   Future<void> stop() async {
@@ -230,7 +234,8 @@ class Bluetooth {
   static Future<void> _turn = Future.value();
   static Future<void> _inTurn(Future<void> Function() work) {
     final mine = _turn.then((_) => work());
-    _turn = mine.catchError((_) {});
+    // One that gets stuck must not keep all later ones from starting.
+    _turn = mine.timeout(const Duration(seconds: 30)).catchError((_) {});
     return mine;
   }
 
@@ -269,10 +274,14 @@ class Bluetooth {
     }
   }
 
-  static Future<void> _ready(BluetoothLowEnergyManager m) async {
-    if (Platform.isAndroid && !await m.authorize()) throw ChannelClosed('Allow access to nearby devices to use Bluetooth');
+  static Future<void> _ready(BluetoothLowEnergyManager m, {bool ask = false}) async {
+    if (Platform.isAndroid) {
+      if (!await m.authorize()) throw ChannelClosed('Allow access to nearby devices to use Bluetooth');
+      if (!(await Native.call<bool>('bluetoothOn', {'ask': ask}) ?? false)) throw ChannelClosed('Bluetooth is off');
+    }
     if (m.state == BluetoothLowEnergyState.unsupported) throw ChannelClosed('This device has no Bluetooth LE');
-    if (m.state == BluetoothLowEnergyState.unauthorized) throw ChannelClosed('Allow Bluetooth for this app in the system settings');
+    // On Android this can still be the answer from before the person said yes.
+    if (m.state == BluetoothLowEnergyState.unauthorized && !Platform.isAndroid) throw ChannelClosed('Allow Bluetooth for this app in the system settings');
     if (m.state != BluetoothLowEnergyState.poweredOn) {
       await m.stateChanged
           .firstWhere((e) => e.state == BluetoothLowEnergyState.poweredOn)

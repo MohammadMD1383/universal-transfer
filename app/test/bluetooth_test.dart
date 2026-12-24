@@ -226,24 +226,6 @@ void main() {
     expect(b.notices.single, contains('Turn on Location'));
   });
 
-  testWidgets('a connection that never comes about ends with a reason', (t) async {
-    final c = FakeCentral(_spotA)..onConnect = () => Completer<void>().future;
-    final b = phone(c, FakeHost(), known: (_) => const DeviceInfo('Kitchen', 'android'));
-    await b.start();
-    c.see(_spotB, _b);
-    await t.pump(const Duration(milliseconds: 100));
-    Object? error;
-    unawaited(b.connect(b.found.single).then<void>((_) {}, onError: (Object e) => error = e));
-    await t.pump(const Duration(seconds: 15));
-    await t.pump(const Duration(seconds: 1));
-    await t.pump(const Duration(seconds: 15));
-    await t.pump(const Duration(seconds: 1));
-    expect('$error', 'Could not connect to Kitchen over Bluetooth (no answer)');
-    expect(c.connects, 2);
-    unawaited(b.stop());
-    await t.pump(const Duration(seconds: 1));
-  });
-
   test('two phones connect over Bluetooth and a file arrives', () async {
     Future<LocalIdentity> who(String n) async => LocalIdentity(keys: await KeyPairBytes.generate(), device: DeviceInfo(n, 'android'));
     final one = await who('One'), two = await who('Two');
@@ -273,4 +255,23 @@ void main() {
     await settle();
     expect(c.searches, 2);
   }, timeout: const Timeout(Duration(seconds: 40)));
+
+  // Last, because what it leaves behind stays in its own, stopped time.
+  testWidgets('a connection that never comes about ends with a reason', (t) async {
+    final c = FakeCentral(_spotA)..onConnect = () => Completer<void>().future;
+    final b = phone(c, FakeHost(), known: (_) => const DeviceInfo('Kitchen', 'android'));
+    await b.start();
+    c.see(_spotB, _b);
+    await t.pump(const Duration(milliseconds: 100));
+    Object? error;
+    unawaited(b.connect(b.found.single).then<void>((_) {}, onError: (Object e) => error = e));
+    await t.pump(const Duration(seconds: 15));
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 15));
+    await t.pump(const Duration(seconds: 1));
+    expect('$error', 'Could not connect to Kitchen over Bluetooth (no answer)');
+    expect(c.connects, 2);
+    unawaited(b.stop());
+    await t.pump(const Duration(seconds: 1));
+  });
 }
