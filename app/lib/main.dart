@@ -4,6 +4,7 @@ import 'model.dart';
 import 'ui/ask.dart';
 import 'ui/look.dart';
 import 'ui/motion.dart';
+import 'ui/permissions_page.dart';
 import 'ui/scenes.dart';
 import 'ui/shell.dart';
 
@@ -51,16 +52,21 @@ class _TransferAppState extends State<TransferApp> {
       },
       home: FutureBuilder(
         future: _ready,
-        builder: (context, s) => AnimatedSwitcher(
-          duration: calm(context) ? Duration.zero : normal,
-          child: s.hasError
-              ? Scaffold(body: Center(child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text('The app could not start.\n${s.error}', textAlign: TextAlign.center),
-                )))
-              : s.connectionState != ConnectionState.done
-              ? const Scaffold(body: Opening())
-              : Shell(widget.model),
+        builder: (context, s) => ValueListenableBuilder(
+          valueListenable: widget.model.introducing,
+          builder: (context, introducing, _) => AnimatedSwitcher(
+            duration: calm(context) ? Duration.zero : normal,
+            child: s.hasError
+                ? Scaffold(body: Center(child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text('The app could not start.\n${s.error}', textAlign: TextAlign.center),
+                  )))
+                : s.connectionState != ConnectionState.done
+                ? const Scaffold(body: Opening())
+                : introducing
+                ? PermissionsPage(widget.model, first: true)
+                : Shell(widget.model),
+          ),
         ),
       ),
     ),

@@ -14,6 +14,7 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
   private var waitingItems: [[String: Any]] = []
   private lazy var direct = PeerToPeer { [weak self] e in self?.send(e) }
   private lazy var nfc = NfcReader { [weak self] e in self?.send(e) }
+  private let permissions = Permissions()
   private var joined: String?
   private var awake = 0
   private var background = UIBackgroundTaskIdentifier.invalid
@@ -53,6 +54,11 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     switch c.method {
     case "caps":
       r(["joinWifi": true, "nfcRead": NFCTagReaderSession.readingAvailable, "appleP2p": true, "contacts": true])
+    case "permissions": r(permissions.list())
+    case "askPermission": permissions.ask(a["id"] as! String) { r($0) }
+    case "permissionSettings":
+      UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
+      r(nil)
     case "p2pStart":
       direct.start(id: a["id"] as! String, name: a["name"] as! String, os: a["os"] as! String,
                    port: a["port"] as! Int, visible: a["visible"] as! Bool)
