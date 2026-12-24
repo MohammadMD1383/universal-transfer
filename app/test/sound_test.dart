@@ -7,11 +7,21 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:transfer_core/transfer_core.dart';
 import 'package:universal_transfer/model.dart';
+import 'package:universal_transfer/sound.dart';
 import 'package:universal_transfer/ui/sound_page.dart';
 
 /// Stands in for the system's player and notes what it is told to play.
-class _Speaker {
-  _Speaker(this.t, this.dir) {
+class Speaker {
+  /// The plugin starts once for all players. Begun inside a test, it would
+  /// belong to that test's clock and never answer the next one.
+  static Future<void> prepare() async {
+    final b = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    b.setMockStreamHandler(const EventChannel('xyz.luan/audioplayers.global/events'), MockStreamHandler.inline(onListen: (_, _) {}));
+    b.setMockMethodCallHandler(const MethodChannel('xyz.luan/audioplayers.global'), (_) async => 1);
+    await AudioPlayer.global.ensureInitialized();
+  }
+
+  Speaker(this.t, this.dir) {
     canPlaySound = true;
     final b = t.binding.defaultBinaryMessenger;
     void mock(String name, Future<Object?>? Function(MethodCall) f) {
@@ -53,22 +63,15 @@ class _Speaker {
 }
 
 void main() {
-  // The plugin starts once for all players. Begun inside a test, it would
-  // belong to that test's clock and never answer the next one.
-  setUpAll(() async {
-    final b = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
-    b.setMockStreamHandler(const EventChannel('xyz.luan/audioplayers.global/events'), MockStreamHandler.inline(onListen: (_, _) {}));
-    b.setMockMethodCallHandler(const MethodChannel('xyz.luan/audioplayers.global'), (_) async => 1);
-    await AudioPlayer.global.ensureInitialized();
-  });
+  setUpAll(Speaker.prepare);
 
-  Future<_Speaker> open(WidgetTester t) async {
+  Future<Speaker> open(WidgetTester t) async {
     t.view.physicalSize = const Size(400, 1000);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     final d = Directory.systemTemp.createTempSync('utsound');
     addTearDown(() => d.deleteSync(recursive: true));
-    final s = _Speaker(t, d);
+    final s = Speaker(t, d);
     final m = AppModel(dataDir: d, saveDirOverride: d, network: false)..tray.add(SendItem.text('hello'));
     await t.pumpWidget(MaterialApp(home: SoundSendPage(m)));
     return s;

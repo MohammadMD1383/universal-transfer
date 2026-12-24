@@ -14,6 +14,7 @@ import 'package:transfer_core/transfer_core.dart';
 
 import '../model.dart';
 import '../platform.dart';
+import '../sound.dart';
 import 'fields.dart';
 import 'shell.dart';
 
@@ -343,8 +344,6 @@ class _EventFormState extends State<_EventForm> {
     );
   }
 }
-
-const noMicrophone = 'No sound is coming in. Check that this device has a microphone and that it is on.';
 
 class _Recorder extends StatefulWidget {
   const _Recorder();

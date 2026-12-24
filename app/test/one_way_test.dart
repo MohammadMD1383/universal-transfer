@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_zxing/scanner.dart';
 import 'package:transfer_core/transfer_core.dart';
 import 'package:universal_transfer/model.dart';
+import 'package:universal_transfer/platform.dart';
 import 'package:universal_transfer/ui/scan_page.dart';
 import 'package:universal_transfer/ui/sound_page.dart';
 
@@ -33,6 +34,32 @@ void main() {
     unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => p(m))));
     await later(t);
     return m;
+  }
+
+  /// A microphone that is allowed. What it returns plays a sound to it.
+  Future<void> Function(SoundSender, {required bool Function() until}) microphone(WidgetTester t) {
+    final b = t.binding.defaultBinaryMessenger;
+    MockStreamHandlerEventSink? air;
+    b.setMockMethodCallHandler(const MethodChannel('com.llfbandit.record/messages'), (c) async {
+      final id = (c.arguments as Map)['recorderId'] as String;
+      if (c.method == 'create') {
+        b.setMockStreamHandler(EventChannel('com.llfbandit.record/events/$id'), MockStreamHandler.inline(onListen: (_, _) {}));
+        b.setMockStreamHandler(EventChannel('com.llfbandit.record/eventsRecord/$id'), MockStreamHandler.inline(onListen: (_, s) {
+          air = s;
+        }));
+      }
+      return c.method == 'hasPermission' ? true : null;
+    });
+    return (tx, {required until}) async {
+      // After the file's own header, and some quiet before it starts.
+      final sound = Uint8List.fromList([...Uint8List(9001), 0, ...tx.wav(0, tx.packets).skip(44)]);
+      for (var o = 0; o < sound.length && !until(); o += 16384) {
+        air!.success(Uint8List.sublistView(sound, o, min(o + 16384, sound.length)));
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      if (!until()) air!.success(Uint8List(48000));
+      await later(t);
+    };
   }
 
   Future<void> unlock(WidgetTester t, String word) async {
@@ -75,33 +102,40 @@ void main() {
 
   for (final (kind, pass) in [(SoundProfile.standard, null), (SoundProfile.robust, null), (SoundProfile.quiet, 'moon')]) {
     testWidgets('sound, ${kind.name}: heard, opened and kept', (t) async {
-      final b = t.binding.defaultBinaryMessenger;
-      late MockStreamHandlerEventSink air;
-      b.setMockMethodCallHandler(const MethodChannel('com.llfbandit.record/messages'), (c) async {
-        final id = (c.arguments as Map)['recorderId'] as String;
-        if (c.method == 'create') {
-          b.setMockStreamHandler(EventChannel('com.llfbandit.record/events/$id'), MockStreamHandler.inline(onListen: (_, _) {}));
-          b.setMockStreamHandler(EventChannel('com.llfbandit.record/eventsRecord/$id'), MockStreamHandler.inline(onListen: (_, s) {
-            air = s;
-          }));
-        }
-        return c.method == 'hasPermission' ? true : null;
-      });
+      final hear = microphone(t);
       final m = await page(t, SoundListenPage.new);
       final data = await t.runAsync(() => Bundle.pack([SendItem.text('hello')], passphrase: pass));
-      final tx = SoundSender(data!, kind);
-      // After the file's own header, and some quiet before it starts.
-      final sound = Uint8List.fromList([...Uint8List(9001), 0, ...tx.wav(0, tx.packets).skip(44)]);
-      for (var o = 0; o < sound.length && find.byType(TextField).evaluate().isEmpty && m.activity.isEmpty; o += 16384) {
-        air.success(Uint8List.sublistView(sound, o, min(o + 16384, sound.length)));
-        await t.pump(const Duration(milliseconds: 100));
-      }
-      air.success(Uint8List(48000));
-      await later(t);
+      await hear(SoundSender(data!, kind), until: () => find.byType(TextField).evaluate().isNotEmpty || m.activity.isNotEmpty);
       if (pass != null) await unlock(t, pass);
       await later(t);
       expect(m.activity.single.received.single.text, 'hello');
       expect(m.activity.single.via, 'Sound');
+    });
+  }
+
+  for (final (where, open) in <(String, Widget Function(AppModel))>[
+    ('the scanner', (m) => ScanPage(m, sending: false)),
+    ('the page for sound', SoundListenPage.new),
+  ]) {
+    testWidgets('sound, a pairing code heard by $where: joins the temporary network by itself', (t) async {
+      final hear = microphone(t);
+      final joined = <Object?>[];
+      Native.pretend = true;
+      addTearDown(() => Native.pretend = false);
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('universal_transfer/native'), (c) async {
+        if (c.method != 'joinWifi') return null;
+        joined.add(c.arguments);
+        throw PlatformException(code: 'failed', message: 'No');
+      });
+      final m = await page(t, open);
+      m.caps = const NativeCaps({'joinWifi': true});
+      final code = Ticket(name: 'Ben', addresses: ['127.0.0.1'], port: 1, publicKey: randomBytes(32), token: Uint8List(0), ssid: 'AndroidShare_1234', passphrase: 'abcdefghijk2345');
+      await hear(SoundSender(code.toSound(), SoundProfile.standard), until: () => m.activity.isNotEmpty);
+      await later(t);
+      expect(find.byType(ScanPage), findsNothing);
+      expect(find.byType(SoundListenPage), findsNothing);
+      expect(m.activity.single.peer, 'Ben');
+      expect(joined, [{'ssid': 'AndroidShare_1234', 'pass': 'abcdefghijk2345'}]);
     });
   }
 }

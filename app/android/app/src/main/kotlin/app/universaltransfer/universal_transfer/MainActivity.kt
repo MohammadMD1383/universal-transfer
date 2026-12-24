@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.widget.Toast
@@ -208,6 +209,48 @@ class MainActivity : FlutterActivity() {
             results.remove(code)
             throw Shown("This phone has no app for that")
         }
+    }
+
+    /**
+     * Opens a page of the system where the person switches something on, and
+     * closes it again as soon as [done]. [then] is called once this app is in
+     * front again, because Android lets only such an app join a network.
+     */
+    fun settle(pages: List<Intent>, done: () -> Boolean, then: (Boolean) -> Unit) {
+        val code = nextCode++
+        val opened = pages.any {
+            try {
+                startActivityForResult(it, code)
+                true
+            } catch (_: Exception) {
+                false // Not every phone has every page.
+            }
+        }
+        if (!opened) return then(false)
+        val start = SystemClock.elapsedRealtime()
+        var left = false
+        var closed = false
+        var back = 0L
+        main.post(object : Runnable {
+            override fun run() {
+                val now = SystemClock.elapsedRealtime()
+                val here = hasWindowFocus()
+                // The page takes a moment to appear.
+                if (!here || now - start > 2_000) left = true
+                if (!here) back = 0 else if (back == 0L) back = now
+                if (isDestroyed) return
+                if (done()) {
+                    if (here && left) return then(true)
+                    if (!closed) finishActivity(code)
+                    closed = true
+                } else if (here && left && now - back > 3_000) {
+                    // Some switches need a moment before they count.
+                    return then(false)
+                }
+                if (now - start > 120_000) return then(done())
+                main.postDelayed(this, 250)
+            }
+        })
     }
 
     @Deprecated("Deprecated in Java")

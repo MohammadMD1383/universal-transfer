@@ -167,7 +167,7 @@ Future<Agreement> agree(
   if (iHost) {
     onStatus?.call('Creating a temporary Wi-Fi network$hold');
     try {
-      final (ssid, pass) = await fast.startHotspot!();
+      final (ssid, pass) = await fast.startHotspot!(); // may have to ask the person
       await s.sendJson({'t': 'ap', 'ssid': ssid, 'pass': pass, 'ips': await fast.addresses()});
     } catch (_) {
       await s.sendJson({'t': 'ap'});
@@ -177,7 +177,8 @@ Future<Agreement> agree(
     // It has the name of the network, so it can come without another word.
     if (came == null && m['t'] == 'joining') {
       onStatus?.call('Waiting for the other device to join the temporary Wi-Fi');
-      (came, m) = await hear(const Duration(seconds: 75), after: const Duration(seconds: 60));
+      // Long enough to switch Wi-Fi on there first.
+      (came, m) = await hear(const Duration(minutes: 3), after: const Duration(minutes: 2));
     }
     if (came == null && m['ok'] != true) return on(s);
     final n = came ?? await arriving.timeout(const Duration(seconds: 20));
@@ -186,7 +187,7 @@ Future<Agreement> agree(
   }
   if (peerCan) {
     onStatus?.call('Joining the other device\'s temporary Wi-Fi');
-    final m = await s.readJson().timeout(const Duration(seconds: 30));
+    final m = await s.readJson().timeout(const Duration(minutes: 3));
     if (m['ssid'] == null) return on(s);
     if (p['says'] == true) {
       await s.sendJson({'t': 'joining'});

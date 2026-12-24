@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.widget.Toast
 import androidx.annotation.RequiresApi
 
 /** The temporary network: creating it, joining it, leaving it. */
@@ -37,13 +38,16 @@ class Wifi(private val a: MainActivity) {
     }
 
     @SuppressLint("MissingPermission")
-    fun startHotspot(r: MainActivity.Reply) {
+    fun startHotspot(r: MainActivity.Reply, again: Boolean = true) {
         if (Build.VERSION.SDK_INT < 26) throw Shown("This phone is too old to create a temporary network")
         hotspot?.let { return r.ok(details(it)) }
         if (Build.VERSION.SDK_INT < 33) {
-            val lm = a.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            val on = if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled else lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) || lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
-            if (!on) throw Shown("Turn on Location first. This Android version needs it to create the network.")
+            if (!located()) {
+                val need = "Turn on Location. This Android version needs it to create the network."
+                if (!again) throw Shown(need)
+                say(need)
+                return a.settle(listOf(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)), { located() }) { r.guard { startHotspot(r, again = false) } }
+            }
         }
         wm.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
             override fun onStarted(h: WifiManager.LocalOnlyHotspotReservation) {
@@ -55,16 +59,26 @@ class Wifi(private val a: MainActivity) {
                 hotspot = null
             }
 
-            override fun onFailed(reason: Int) = r.fail(
-                Shown(
-                    when (reason) {
-                        ERROR_TETHERING_DISALLOWED -> "This phone's owner has turned hotspots off"
-                        ERROR_INCOMPATIBLE_MODE -> "Turn off the phone's own hotspot first"
-                        else -> "The temporary network could not be created"
-                    },
-                ),
-            )
+            override fun onFailed(reason: Int) {
+                val why = when (reason) {
+                    ERROR_TETHERING_DISALLOWED -> "This phone's owner has turned hotspots off"
+                    ERROR_INCOMPATIBLE_MODE -> "Turn off the phone's own hotspot first"
+                    else -> "The temporary network could not be created"
+                }
+                if (reason != ERROR_INCOMPATIBLE_MODE || !again) return r.fail(Shown(why))
+                // No app may switch that one off, or see whether it is off.
+                say("Turn off the phone's own hotspot, then go back")
+                val pages = listOf(Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings"), Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                a.settle(pages, { false }) { r.guard { startHotspot(r, again = false) } }
+            }
         }, main)
+    }
+
+    private fun say(t: String) = Toast.makeText(a, t, Toast.LENGTH_LONG).show()
+
+    private fun located(): Boolean {
+        val lm = a.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        return if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled else lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) || lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
     }
 
     @RequiresApi(26)
@@ -80,6 +94,25 @@ class Wifi(private val a: MainActivity) {
 
     fun join(ssid: String, pass: String, r: MainActivity.Reply) {
         leave()
+        if (wm.isWifiEnabled) return joinNow(ssid, pass, r)
+        // Up to Android 9 an app may do it. After that only the person can.
+        val pages = if (Build.VERSION.SDK_INT < 29) {
+            wm.isWifiEnabled = true
+            emptyList()
+        } else {
+            listOf(Intent(Settings.Panel.ACTION_WIFI), Intent(Settings.ACTION_WIFI_SETTINGS))
+        }
+        val then = { on: Boolean ->
+            r.guard { if (on) joinNow(ssid, pass, r) else throw Shown("Turn on Wi-Fi to join the other device's network") }
+        }
+        if (pages.isEmpty()) awaitWifi(40, then) else a.settle(pages, { wm.isWifiEnabled }, then)
+    }
+
+    private fun awaitWifi(tries: Int, then: (Boolean) -> Unit) {
+        if (wm.isWifiEnabled || tries == 0) then(wm.isWifiEnabled) else main.postDelayed({ awaitWifi(tries - 1, then) }, 250)
+    }
+
+    private fun joinNow(ssid: String, pass: String, r: MainActivity.Reply) {
         if (Build.VERSION.SDK_INT < 29) return joinOld(ssid, pass, r)
         val spec = WifiNetworkSpecifier.Builder().setSsid(ssid).apply { if (pass.isNotEmpty()) setWpa2Passphrase(pass) }.build()
         val req = NetworkRequest.Builder()
@@ -112,7 +145,6 @@ class Wifi(private val a: MainActivity) {
 
     /** Android 9 and older. */
     private fun joinOld(ssid: String, pass: String, r: MainActivity.Reply) {
-        if (!wm.isWifiEnabled) wm.isWifiEnabled = true
         val c = WifiConfiguration().apply {
             SSID = "\"$ssid\""
             if (pass.isEmpty()) allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE) else preSharedKey = "\"$pass\""

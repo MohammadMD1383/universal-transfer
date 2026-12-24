@@ -594,6 +594,19 @@ class AppModel extends ChangeNotifier {
     return t;
   }
 
+  /// What [Ticket.toSound] plays. Nothing has to stay open for it, because
+  /// whoever hears it connects like someone who picked this device.
+  Future<Ticket> soundTicket({required bool sending}) async => Ticket(
+        name: me.device.name,
+        addresses: await localAddresses(),
+        port: port,
+        publicKey: me.keys.public,
+        token: Uint8List(0),
+        ssid: hotspot?.$1,
+        passphrase: hotspot?.$2,
+        senderShows: sending,
+      );
+
   void closeTicket(Ticket t) => _tickets.remove(hex(SecureSession.tokenId(t.token)));
 
   // ---- incoming connections ----
@@ -978,13 +991,13 @@ class AppModel extends ChangeNotifier {
   /// Fetches what a device on its Bluetooth or code page holds ready.
   Future<Activity> fetchFrom(Device d) => _to(d, const [], intent: 'pull');
 
-  /// After scanning a code or tapping: joins the temporary network if there is
+  /// After scanning a code or hearing one: joins the temporary network if there is
   /// one, connects, and moves data in whichever direction the code was for.
   Future<Activity> useTicket(Ticket t) async {
     final items = t.senderShows ? <SendItem>[] : List.of(tray);
     var joined = false;
     final a = await _outgoing(hex(t.publicKey), t.name, 'Wi-Fi', items, (_) async {
-      Future<SecureSession> on(ByteChannel c) => SecureSession.connect(c, me, token: t.token, expectPeer: t.publicKey);
+      Future<SecureSession> on(ByteChannel c) => SecureSession.connect(c, me, token: t.token.isEmpty ? null : t.token, expectPeer: t.publicKey);
       Future<SecureSession> go(Duration limit) async => on(await connectAny(t.addresses, t.port, timeout: limit));
       if (t.ssid == null || joined) {
         try {
@@ -993,7 +1006,10 @@ class AppModel extends ChangeNotifier {
           rethrow;
         } catch (_) {
           final b = _ble, near = b?.byId(Discovery.shortId(t.publicKey));
-          if (near == null) rethrow;
+          if (near == null) {
+            if (joined) rethrow;
+            throw ChannelClosed('${t.name} was not reached. If it is not on the same network, turn on "Use a temporary Wi-Fi network" there and try once more');
+          }
           return on(await b!.connect(near));
         }
       }
@@ -1002,10 +1018,16 @@ class AppModel extends ChangeNotifier {
       } on HandshakeFailed {
         rethrow;
       } catch (_) {}
-      await joinWifi(t.ssid!, t.passphrase ?? '');
+      try {
+        await joinWifi(t.ssid!, t.passphrase ?? '');
+      } on PlatformException catch (e) {
+        // The phone has asked and looked for a minute already. Asking five
+        // times would not be better.
+        throw TransferStopped(readable(e));
+      }
       joined = true;
       return go(const Duration(seconds: 8));
-    });
+    }, intent: t.token.isEmpty && t.senderShows ? 'pull' : '');
     if (joined) await stopWifi();
     return a;
   }

@@ -13,7 +13,7 @@ import 'shell.dart';
 
 /// Reads everything the app can show: pairing codes, single codes, grids and
 /// moving codes, and says what it found. Whoever shows a pairing code can also
-/// be touched or picked from a list instead.
+/// be touched, heard or picked from a list instead.
 class ScanPage extends StatefulWidget {
   const ScanPage(this.m, {super.key, required this.sending});
   final AppModel m;
@@ -95,6 +95,12 @@ class _ScanPageState extends State<ScanPage> {
     goToActivity(widget.m);
   }
 
+  void _heard(Uint8List d) {
+    if (_done) return;
+    _done = true;
+    finishLight(context, widget.m, d, 'Sound');
+  }
+
   /// Connected without the camera.
   void _paired() {
     if (_done) return;
@@ -138,7 +144,7 @@ class _ScanPageState extends State<ScanPage> {
               ],
             ] else ...[
               const Text('Point at the code on the other device.'),
-              PairThere(widget.m, sending: widget.sending, onPaired: _paired),
+              PairThere(widget.m, sending: widget.sending, onPaired: _paired, onHeard: _heard),
             ],
           ])),
         ),
@@ -153,7 +159,15 @@ void registerTabs(void Function(int) f) => _go = f;
 void goToActivity(AppModel m) => _go?.call(2);
 void goToSend() => _go?.call(0);
 
+/// For what came by light or sound. A pairing code connects, everything else
+/// is opened and kept.
 Future<void> finishLight(BuildContext c, AppModel m, Uint8List data, String via) async {
+  if (Ticket.fromSound(data) case final t?) {
+    Navigator.pop(c);
+    goToActivity(m);
+    await m.useTicket(t);
+    return;
+  }
   final items = await openLight(c, data);
   if (!c.mounted) return;
   Navigator.pop(c);

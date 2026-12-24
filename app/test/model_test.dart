@@ -1,9 +1,10 @@
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:transfer_core/transfer_core.dart';
 import 'package:universal_transfer/model.dart';
+import 'package:universal_transfer/platform.dart';
 import 'package:universal_transfer/ui/add_items.dart' show readPlace;
 import 'package:universal_transfer/ui/send_page.dart' show readAddress;
 
@@ -127,6 +128,44 @@ void main() {
     await o.taken;
     expect(got.received.single.text, 'private');
     b.withdraw(o);
+  });
+
+  test('a code heard as a sound works in both directions, and is checked once because anyone can hear it', () async {
+    final (a, pa) = await device('Anna');
+    final (b, pb) = await device('Ben');
+    Future<Ticket> heard({required bool sending}) async => Ticket.fromSound((await a.soundTicket(sending: sending)).toSound())!;
+    final o = a.offer([SendItem.text('from Anna')]);
+    final r = await b.useTicket(await heard(sending: true));
+    a.withdraw(o);
+    expect(r.received.single.text, 'from Anna');
+    expect([pa.asked, pb.asked], [['same'], ['accept+code']]);
+    b.add([SendItem.text('from Ben')]);
+    expect((await b.useTicket(await heard(sending: false))).status, 'Sent');
+    expect([pa.asked, pb.asked], [['same', 'accept'], ['accept+code']]);
+  });
+
+  test('a temporary network that is refused is not asked for again', () async {
+    final (a, _) = await device('Anna');
+    final b = TestWidgetsFlutterBinding.instance.defaultBinaryMessenger;
+    const native = MethodChannel('universal_transfer/native');
+    final asked = <Object?>[];
+    b.setMockMethodCallHandler(native, (c) async {
+      if (c.method == 'joinWifi') {
+        asked.add((c.arguments as Map)['ssid']);
+        throw PlatformException(code: 'failed', message: 'The temporary network was not joined');
+      }
+      return null;
+    });
+    Native.pretend = true;
+    addTearDown(() {
+      Native.pretend = false;
+      b.setMockMethodCallHandler(native, null);
+    });
+    a.caps = const NativeCaps({'joinWifi': true});
+    final r = await a.useTicket(Ticket(name: 'Ben', addresses: ['127.0.0.1'], port: 1, publicKey: randomBytes(32), token: Ticket.newToken(), ssid: 'net', passphrase: 'pw'));
+    expect((r.state, r.status), (TransferState.stopped, 'The temporary network was not joined'));
+    expect(r.again, isNotNull);
+    expect(asked, ['net']);
   });
 
   test('a ticket works in both directions', () async {

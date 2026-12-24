@@ -75,7 +75,7 @@ class ReceivePage extends StatelessWidget {
         WayTile(
           icon: Icons.qr_code_scanner_rounded,
           title: 'Scan a code',
-          note: 'Pairing codes, links, and files sent by light. Or pair by ${m.caps.nfcRead ? 'NFC or ' : ''}Bluetooth',
+          note: 'Pairing codes, links, and files sent by light. Or pair by ${m.caps.nfcRead ? 'NFC, ' : ''}Bluetooth or sound',
           onTap: () => open(ScanPage(m, sending: false)),
         ),
         WayTile(
@@ -87,7 +87,7 @@ class ReceivePage extends StatelessWidget {
         WayTile(
           icon: Icons.wifi_rounded,
           title: 'Show my code',
-          note: 'Anyone who scans it can send to you, even without the app. Or pair by ${m.caps.nfcCard ? 'NFC or ' : ''}Bluetooth',
+          note: 'Anyone who scans it can send to you, even without the app. Or pair by ${m.caps.nfcCard ? 'NFC, ' : ''}Bluetooth or sound',
           onTap: () => open(CodePage(m, sending: null)),
         ),
         WayTile(

@@ -22,9 +22,13 @@ class DesktopWifi {
     return '${r.stdout}';
   }
 
+  /// Does nothing when Wi-Fi is on already.
+  static Future<void> _radioOn() => _run('nmcli', ['radio', 'wifi', 'on']).then((_) {}, onError: (_) {});
+
   static Future<(String, String)> host() async {
     final ssid = 'Transfer-${_random(4)}', pass = _random(12);
     if (Platform.isLinux) {
+      await _radioOn();
       await _run('nmcli', ['device', 'wifi', 'hotspot', 'con-name', 'universal-transfer', 'ssid', ssid, 'password', pass]);
     } else if (Platform.isWindows) {
       // Windows offers a hotspot only through its Mobile hotspot feature.
@@ -59,6 +63,7 @@ class DesktopWifi {
 
   static Future<void> join(String ssid, String pass, {bool keep = false}) async {
     if (Platform.isLinux) {
+      await _radioOn();
       await _run('nmcli', ['device', 'wifi', 'rescan']).catchError((_) => '');
       for (var i = 0; ; i++) {
         try {

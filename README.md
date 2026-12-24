@@ -76,11 +76,11 @@ computer they get a debug key, unless `ANDROID_KEYSTORE` (path), `ANDROID_KEYSTO
 
 Every pull request and every push to master is tested and built for all systems; the builds are attached to the run under
 [Actions](https://github.com/MohammadMD1383/universal-transfer/actions). To publish a version, raise
-both numbers of `version:` in `app/pubspec.yaml` (`1.0.1+2`), commit, then:
+both numbers of `version:` in `app/pubspec.yaml` (`1.1.0+2`), commit, then:
 
 ```
-git tag v1.0.1
-git push origin master v1.0.1
+git tag v1.1.0
+git push origin master v1.1.0
 ```
 
 When all tests and builds pass, they appear under
