@@ -48,6 +48,7 @@ class MainActivity : FlutterActivity() {
     private val nfc by lazy { Nfc(this) }
     private val usb by lazy { Usb(this) }
     private val files by lazy { Files(this) }
+    private val permissions by lazy { Permissions(this) }
     private var multicast: WifiManager.MulticastLock? = null
     private var shared = listOf<Map<String, Any?>>()
 
@@ -113,6 +114,9 @@ class MainActivity : FlutterActivity() {
     private fun handle(c: MethodCall, r: Reply) {
         when (c.method) {
             "caps" -> r.ok(caps())
+            "permissions" -> r.ok(permissions.list())
+            "askPermission" -> permissions.ask(c.argument("id")!!, r)
+            "permissionSettings" -> r.ok(permissions.openSettings())
             "startHotspot" -> withPermissions(Wifi.permissions()) { ok ->
                 r.guard { if (ok) wifi.startHotspot(r) else throw Shown("Allow access to nearby devices to create the temporary Wi-Fi network") }
             }

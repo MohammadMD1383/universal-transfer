@@ -24,6 +24,17 @@ class NativeCaps {
   String? get model => _m['model'] as String?;
 }
 
+/// [settings]: the system no longer shows the question, only its settings help.
+enum PermissionState { allowed, ask, settings }
+
+/// Something the person can allow the app to use. Which there are is decided
+/// by Permissions.kt and Permissions.swift.
+class Permission {
+  const Permission(this.id, this.state);
+  final String id;
+  final PermissionState state;
+}
+
 /// The one bridge to Kotlin (MainActivity.kt) and Swift (AppDelegate.swift).
 class Native {
   static const _m = MethodChannel('universal_transfer/native');
@@ -52,6 +63,26 @@ class Native {
       return const NativeCaps();
     }
   }
+
+  /// Windows and Linux have none.
+  static bool get hasPermissions => _present;
+
+  static Future<List<Permission>> permissions() async {
+    try {
+      return [
+        for (final p in await call<List<Object?>>('permissions') ?? const [])
+          if (p case {'id': final String id, 'state': final String s}) Permission(id, PermissionState.values.byName(s)),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Shows the system's question.
+  static Future<PermissionState> askPermission(String id) async =>
+      PermissionState.values.byName((await call<String>('askPermission', {'id': id}))!);
+
+  static Future<void> permissionSettings() => call<void>('permissionSettings');
 
   /// Copies a finished file where other apps can see it (Downloads on Android).
   static Future<String?> export(String path, String name) =>
